@@ -219,12 +219,12 @@ func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVers
 	if !ValidNPMName(name) || version == "" {
 		return nil, httpx.ErrNotFound
 	}
-	ttl := day
-	if version == "latest" {
-		ttl = fresh
+	ttl, kind := day, ""
+	if version == "latest" { // the registry counts these apart
+		ttl, kind = fresh, "newest"
 	}
 	var v NPMVersion
-	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Tag: "3", Reduce: reduceNPM}, &v)
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), Kind: kind, TTL: ttl, Tag: "3", Reduce: reduceNPM}, &v)
 	if err != nil {
 		return nil, err
 	}

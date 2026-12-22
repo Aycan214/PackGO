@@ -73,6 +73,8 @@ type Client struct {
 	failed map[string]int
 	// quiet is until when a host wants to be left alone.
 	quiet map[string]time.Time
+	// refused has the questions that a host doesn't want for a while.
+	refused map[string]refused
 	// again counts the questions that were put a second time, by host.
 	again map[string]int
 	// open are the questions that wait for an answer, by cache key.
@@ -133,7 +135,7 @@ func New(o Options) *Client {
 		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, quiet: map[string]time.Time{}, open: map[string]*question{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, quiet: map[string]time.Time{}, refused: map[string]refused{}, open: map[string]*question{}}
 	for host := range hosts {
 		c.slots[host] = make(chan struct{}, atOnce(host))
 	}
@@ -188,6 +190,9 @@ type Request struct {
 	// Hurry is how long an answer usually takes at the most. After that the
 	// question is put a second time, and the first answer counts.
 	Hurry time.Duration
+	// Kind names a sort of question that a service may refuse apart from the
+	// others.
+	Kind string
 	// Max limits the size of the answer.
 	Max int64
 	// Reduce turns a large answer into the part that is worth keeping.
@@ -250,6 +255,9 @@ func (c *Client) ask(ctx context.Context, r Request, u *url.URL, key string) ([]
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+	if err := c.refusal(r); err != nil {
+		return nil, fmt.Errorf("%s: %w", hosts[u.Host], err)
+	}
 	var before error
 	c.count(u.Host, func(s *Stat) {
 		if c.failed[u.Host] >= giveUp {
@@ -267,7 +275,7 @@ func (c *Client) ask(ctx context.Context, r Request, u *url.URL, key string) ([]
 	}
 	data, err := c.fetch(mine, r)
 	cancel()
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && !errors.As(err, new(refused)) {
 		c.count(u.Host, func(*Stat) {
 			if c.failed[u.Host]++; err == nil || errors.Is(err, ErrNotFound) {
 				c.failed[u.Host] = 0
@@ -319,7 +327,10 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 		if wait == 0 {
 			wait = c.pause << (2 * (try - 1))
 		}
-		wait = min(wait, 20*time.Second)
+		if wait > patient && errors.As(err, new(busy)) {
+			return nil, c.refuse(r, wait, err)
+		}
+		wait = min(wait, patient)
 		if errors.As(err, new(busy)) {
 			c.leave(r.URL, wait)
 		}
@@ -329,6 +340,33 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// patient is the longest that anybody waits because a service wants a break.
+const patient = 20 * time.Second
+
+// refused is the error of a service that wants to be left alone for longer.
+type refused struct {
+	error
+	until time.Time
+}
+
+// refuse makes sure that nobody puts this sort of question again for now.
+func (c *Client) refuse(r Request, wait time.Duration, err error) error {
+	x := refused{fmt.Errorf("%w and wants no more questions of this kind for %d minutes", err, int((wait+time.Minute-1)/time.Minute)), time.Now().Add(wait)}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refused[hostOf(r.URL)+" "+r.Kind] = x
+	return x
+}
+
+func (c *Client) refusal(r Request) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if x, ok := c.refused[hostOf(r.URL)+" "+r.Kind]; ok && time.Now().Before(x.until) {
+		return x
+	}
+	return nil
 }
 
 // busy is the error of a service that has too much to do.

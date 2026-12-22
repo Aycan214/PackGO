@@ -26,7 +26,7 @@ func TestWorkOutReal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := WorkOut(t.Context(), httpx.New(httpx.Options{}), p, nil); err != nil {
+			if _, err := WorkOut(t.Context(), httpx.New(httpx.Options{}), p, nil); err != nil {
 				t.Fatal(dir, err)
 			}
 			out := map[string]bool{}

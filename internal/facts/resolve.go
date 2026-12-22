@@ -24,9 +24,9 @@ const maxWorkedOut = 8000
 // WorkOut finds out which versions an install would bring today, for every
 // npm project without a lock file, and ties them to its manifests. The same
 // goes for what a manifest asks for and its lock file doesn't have. It chooses
-// like npm does. Nothing is installed.
-func WorkOut(ctx context.Context, h *httpx.Client, p *inventory.Project, patterns []string) error {
-	x := newPrivacy(p, patterns)
+// like npm does. Nothing is installed. It returns the newest version of every
+// package that it had to ask about.
+func WorkOut(ctx context.Context, h *httpx.Client, p *inventory.Project, patterns []string) (map[string]string, error) {
 	type group struct {
 		root *inventory.Manifest
 		lock *inventory.Lockfile
@@ -46,32 +46,63 @@ func WorkOut(ctx context.Context, h *httpx.Client, p *inventory.Project, pattern
 		}
 		groups[g] = append(groups[g], m)
 	}
-	r := &resolver{c: &registry.Client{H: h}, x: x, known: map[string]*registry.NPMPackage{}}
+	if len(order) == 0 {
+		return nil, nil
+	}
+	r := &resolver{c: &registry.Client{H: h}, x: newPrivacy(p, patterns), known: map[string]*registry.NPMPackage{}}
+	var jobs []*job
 	for _, g := range order {
-		if err := r.project(ctx, p, g.root, groups[g]); err != nil {
-			return err
+		jobs = append(jobs, newJob(p, g.root, groups[g]))
+	}
+	if err := r.fetch(ctx, jobs); err != nil {
+		return nil, err
+	}
+	for _, j := range jobs {
+		if err := r.finish(p, j); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	newest := map[string]string{}
+	for name, pkg := range r.known {
+		if pkg != nil && pkg.Tags["latest"] != "" {
+			newest[name] = pkg.Tags["latest"]
+		}
+	}
+	return newest, nil
 }
 
 type resolver struct {
 	c     *registry.Client
 	x     *privacy
 	known map[string]*registry.NPMPackage // nil if the registry has none
-	// locked is what the lock file of the current project has, by name.
+}
+
+// job is one project whose versions are worked out.
+type job struct {
+	root    *inventory.Manifest
+	members []*inventory.Manifest
+	lock    *inventory.Lockfile // what comes out
+	// locked is what the project's own lock file has, by name.
 	locked map[string][]*inventory.Package
+	forced overrides
+	wants  []want
+	seen   map[[2]string]bool // names with their ranges or "=version"
+	asked  int
 }
 
 // has returns the newest locked version that a range allows, or nil.
-func (r *resolver) has(name, rng string) *inventory.Package {
+func (j *job) has(name, rng string) *inventory.Package {
 	var best *inventory.Package
-	for _, pkg := range r.locked[name] {
+	for _, pkg := range j.locked[name] {
 		if fits(pkg.Version, rng) && (best == nil || compare(inventory.NPM, pkg.Version, best.Version) > 0) {
 			best = pkg
 		}
 	}
 	return best
+}
+
+func (r *resolver) private(j *job, name string) bool {
+	return r.x.why(inventory.NPM, name, false, j.root.Settings) != ""
 }
 
 // want is a package that something asks for.
@@ -81,26 +112,22 @@ type want struct {
 	take            func(*inventory.Package)
 }
 
-func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inventory.Manifest, members []*inventory.Manifest) error {
+func newJob(p *inventory.Project, root *inventory.Manifest, members []*inventory.Manifest) *job {
 	l := &inventory.Lockfile{Path: root.Path, Stand: inventory.WorkedOut, Beside: members[0].Lock, Importers: map[string]map[string]inventory.Resolution{}}
-	r.locked = map[string][]*inventory.Package{}
+	j := &job{root: root, members: members, lock: l, locked: map[string][]*inventory.Package{}, forced: overrides{}, seen: map[[2]string]bool{}}
 	if l.Beside != nil {
 		for _, pkg := range l.Beside.Packages {
 			if pkg.Source == inventory.FromRegistry {
-				r.locked[pkg.Name] = append(r.locked[pkg.Name], pkg)
+				j.locked[pkg.Name] = append(j.locked[pkg.Name], pkg)
 			}
 		}
 	}
 	folders := map[string]string{} // of the project's own packages
 	for _, m := range p.Manifests {
-		if m.Parent != root && m != root {
-			continue
-		}
-		if m.Name != "" {
+		if (m.Parent == root || m == root) && m.Name != "" {
 			folders[m.Name] = m.Dir
 		}
 	}
-	forced := overrides{}
 	if root.NPM != nil {
 		for _, o := range root.NPM.Overrides {
 			rng := o.Range
@@ -109,13 +136,9 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 					rng = d.Range
 				}
 			}
-			forced[o.Name] = rng
+			j.forced[o.Name] = rng
 		}
 	}
-	first := map[string]*inventory.Package{} // the one at the top of node_modules
-	byID := map[string]*inventory.Package{}
-
-	var level []want
 	for _, m := range members {
 		imp := map[string]inventory.Resolution{}
 		l.Importers[m.Dir] = imp
@@ -130,34 +153,39 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 			if _, own := folders[d.Real]; own {
 				continue
 			}
-			level = append(level, want{name: d.Name, real: d.Real, rng: d.Range, take: func(pkg *inventory.Package) {
+			j.wants = append(j.wants, want{name: d.Name, real: d.Real, rng: d.Range, take: func(pkg *inventory.Package) {
 				imp[d.Name] = inventory.Resolution{Range: d.Range, Package: pkg}
 			}})
 		}
 	}
-	if err := r.fetch(ctx, root, forced, level); err != nil {
-		return err
-	}
-	for len(level) > 0 {
+	return j
+}
+
+// finish chooses the versions, now that everything about them is known.
+func (r *resolver) finish(p *inventory.Project, j *job) error {
+	l := j.lock
+	first := map[string]*inventory.Package{} // the one at the top of node_modules
+	byID := map[string]*inventory.Package{}
+	for level := j.wants; len(level) > 0; {
 		var next []want
 		for _, w := range level {
-			name, rng := w.real, forced.of(w.real, w.rng)
+			name, rng := w.real, j.forced.of(w.real, w.rng)
 			if old := first[w.name]; old != nil && old.Name == name && (w.peer || fits(old.Version, rng)) {
 				w.take(old)
 				continue
 			}
-			if old := r.has(name, rng); old != nil {
+			if old := j.has(name, rng); old != nil {
 				w.take(old)
 				continue
 			}
 			version := choose(r.known[name], rng)
-			if version == "" {
+			if version == "" || r.private(j, name) { // another project can know a public one
 				continue
 			}
 			pkg := byID[name+"@"+version]
 			if pkg == nil {
 				if len(l.Packages) == maxWorkedOut {
-					return fmt.Errorf("%s asks for more than %d packages", root.Path, maxWorkedOut)
+					return j.tooMany()
 				}
 				pkg = made(l, name, version, r.known[name].Versions[version])
 				byID[pkg.ID()] = pkg
@@ -174,14 +202,18 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 	if len(l.Packages) == 0 && l.Beside == nil {
 		return nil
 	}
-	npm.Connect(l, members)
+	npm.Connect(l, j.members)
 	if l.Beside == nil {
-		for _, m := range members {
+		for _, m := range j.members {
 			m.Lock = l
 		}
 	}
 	p.Locks = append(p.Locks, l)
 	return nil
+}
+
+func (j *job) tooMany() error {
+	return fmt.Errorf("%s asks for more than %d packages", j.root.Path, maxWorkedOut)
 }
 
 // overrides are the ranges that a project forces on a package.
@@ -194,57 +226,55 @@ func (o overrides) of(name, rng string) string {
 	return bare(rng)
 }
 
-// fetch asks the registry about every package that an install can bring. It
-// follows each answer at once instead of waiting for a whole level, because
-// some answers take a hundred times as long as others.
-func (r *resolver) fetch(ctx context.Context, root *inventory.Manifest, forced overrides, level []want) error {
+// fetch asks the registry about every package that an install can bring, for
+// all projects at once. It follows each answer at once instead of waiting for
+// a whole level, because some answers take a hundred times as long as others.
+func (r *resolver) fetch(ctx context.Context, jobs []*job) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
+	type asker struct {
+		job *job
+		rng string
+	}
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex
-		asked   int
-		seen    = map[[2]string]bool{}
-		waiting = map[string][]string{} // ranges, by the name whose answer is on its way
-		need    func(name, rng string)
+		waiting = map[string][]asker{} // by the name whose answer is on its way
+		need    func(j *job, name, rng string)
 	)
-	follow := func(p *registry.NPMPackage, name, rng string) {
+	follow := func(j *job, p *registry.NPMPackage, name, rng string) {
 		version := choose(p, rng)
-		if version == "" || seen[[2]string{name, "=" + version}] {
+		if version == "" || j.seen[[2]string{name, "=" + version}] {
 			return
 		}
-		seen[[2]string{name, "=" + version}] = true
+		j.seen[[2]string{name, "=" + version}] = true
 		c := p.Versions[version]
 		for _, list := range []map[string]string{c.Deps, c.Optional, c.Peers} {
 			for n, rng := range list {
 				if real, src := npm.Classify(n, rng); src == inventory.FromRegistry {
-					need(real, forced.of(real, rng))
+					need(j, real, j.forced.of(real, rng))
 				}
 			}
 		}
 	}
-	need = func(name, rng string) {
-		if seen[[2]string{name, rng}] {
+	need = func(j *job, name, rng string) {
+		if j.seen[[2]string{name, rng}] {
 			return
 		}
-		seen[[2]string{name, rng}] = true
-		if r.has(name, rng) != nil {
+		j.seen[[2]string{name, rng}] = true
+		if j.has(name, rng) != nil || r.private(j, name) {
 			return
 		}
 		if p, ok := r.known[name]; ok {
-			follow(p, name, rng)
+			follow(j, p, name, rng)
 			return
 		}
-		waiting[name] = append(waiting[name], rng)
+		waiting[name] = append(waiting[name], asker{j, rng})
 		if len(waiting[name]) > 1 {
 			return
 		}
-		if r.x.why(inventory.NPM, name, false, root.Settings) != "" {
-			r.known[name] = nil
-			return
-		}
-		if asked++; asked > maxWorkedOut {
-			stop(fmt.Errorf("%s asks for more than %d packages", root.Path, maxWorkedOut))
+		if j.asked++; j.asked > maxWorkedOut {
+			stop(j.tooMany())
 			return
 		}
 		wg.Go(func() {
@@ -256,14 +286,16 @@ func (r *resolver) fetch(ctx context.Context, root *inventory.Manifest, forced o
 				return
 			}
 			r.known[name] = p
-			for _, rng := range waiting[name] {
-				follow(p, name, rng)
+			for _, a := range waiting[name] {
+				follow(a.job, p, name, a.rng)
 			}
 		})
 	}
 	mu.Lock()
-	for _, w := range level {
-		need(w.real, forced.of(w.real, w.rng))
+	for _, j := range jobs {
+		for _, w := range j.wants {
+			need(j, w.real, j.forced.of(w.real, w.rng))
+		}
 	}
 	mu.Unlock()
 	wg.Wait()

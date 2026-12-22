@@ -258,3 +258,41 @@ func TestBacksOff(t *testing.T) {
 		t.Error("another service had to wait as well")
 	}
 }
+
+// A service that wants to be left alone for minutes isn't asked again, and
+// nobody waits for it. What it still answers goes on.
+func TestLongRefusal(t *testing.T) {
+	var refused atomic.Int32
+	c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		if strings.HasSuffix(r.URL.Path, "/latest") {
+			refused.Add(1)
+			return 429, "", http.Header{"Retry-After": {"366"}}
+		}
+		return 200, "{}", nil
+	})})
+	ask := func(what, kind string) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/" + what, Kind: kind})
+		return err
+	}
+	began := time.Now()
+	if err := ask("first/latest", "newest"); err == nil || !strings.Contains(err.Error(), "Too Many Requests") || !strings.Contains(err.Error(), "7 minutes") {
+		t.Errorf("error %v", err)
+	}
+	for i := range 40 {
+		if err := ask(strconv.Itoa(i)+"/latest", "newest"); err == nil || !strings.Contains(err.Error(), "Too Many Requests") {
+			t.Fatalf("error %v", err)
+		}
+	}
+	if n := refused.Load(); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	if err := ask("other/1.0.0", ""); err != nil {
+		t.Errorf("the rest isn't answered any more: %v", err)
+	}
+	if d := time.Since(began); d > 5*time.Second {
+		t.Errorf("took %s", d)
+	}
+	if s := c.Stats(); len(s) != 1 || s[0].Err == nil {
+		t.Errorf("the report wouldn't mention it: %+v", s)
+	}
+}

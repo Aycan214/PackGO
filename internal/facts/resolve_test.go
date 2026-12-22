@@ -63,7 +63,7 @@ func TestWorkOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := httpx.New(httpx.Options{Dir: t.TempDir(), Transport: w})
-	if err := WorkOut(t.Context(), h, p, []string{"@corp/*"}); err != nil {
+	if _, err := WorkOut(t.Context(), h, p, []string{"@corp/*"}); err != nil {
 		t.Fatal(err)
 	}
 	var got []string
@@ -95,7 +95,46 @@ func TestWorkOut(t *testing.T) {
 
 	// Without the network nothing may look as if it had been checked.
 	p, _, _ = project.Load(t.Context(), testnet.Write(t, t.TempDir(), files))
-	if err := WorkOut(t.Context(), httpx.New(httpx.Options{Dir: t.TempDir(), Offline: true}), p, nil); err == nil || p.Manifests[0].Lock != nil {
+	if _, err := WorkOut(t.Context(), httpx.New(httpx.Options{Dir: t.TempDir(), Offline: true}), p, nil); err == nil || p.Manifests[0].Lock != nil {
 		t.Errorf("offline: error %v, lock %v", err, p.Manifests[0].Lock)
+	}
+}
+
+// Several folders without a lock file are worked out at the same time: the
+// answers for one don't wait for those of another. Each package is asked for
+// once, and what its answer says about the newest version is passed on.
+func TestWorkOutTogether(t *testing.T) {
+	w := &testnet.World{NPM: map[string]map[string]testnet.Version{
+		"a": {"1.0.0": {Deps: map[string]string{"c": "^1.0.0"}}}, "b": {"1.0.0": {Deps: map[string]string{"c": "^2.0.0"}}}, "c": {"1.0.0": {}, "2.0.0": {}, "2.5.0": {}},
+	}}
+	files := map[string]string{
+		"x/package.json": `{"name": "x", "dependencies": {"a": "^1.0.0", "c": "^1.0.0"}}`,
+		"y/package.json": `{"name": "y", "dependencies": {"b": "^1.0.0"}}`,
+		"z/package.json": `{"name": "z", "dependencies": {"c": "^2.0.0"}}`,
+	}
+	p, _, err := project.Load(t.Context(), testnet.Write(t, t.TempDir(), files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest, err := WorkOut(t.Context(), httpx.New(httpx.Options{Dir: t.TempDir(), Transport: w}), p, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range p.Locks {
+		s := l.Path + ":"
+		for _, pkg := range l.Packages {
+			s += " " + pkg.ID()
+		}
+		got = append(got, s)
+	}
+	if want := []string{"x/package.json: a@1.0.0 c@1.0.0", "y/package.json: b@1.0.0 c@2.5.0", "z/package.json: c@2.5.0"}; !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if len(w.Asked) != 3 {
+		t.Errorf("asked %q", w.Asked)
+	}
+	if newest["c"] != "2.5.0" || newest["a"] != "1.0.0" {
+		t.Errorf("newest %v", newest)
 	}
 }

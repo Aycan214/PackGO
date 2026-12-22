@@ -185,6 +185,9 @@ func TestLockLacksPackages(t *testing.T) {
 		if strings.Contains(q, "secret") {
 			t.Errorf("a private name went out: %s", q)
 		}
+		if strings.Contains(q, "/new/latest") {
+			t.Error("asked for the newest version again")
+		}
 	}
 
 	// Nobody knows the versions: then the checks may not look complete.

@@ -142,7 +142,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if unlocked {
 		say(i18n.T("Working out the versions, since there is no lock file"))
 	}
-	stuck := facts.WorkOut(ctx, h, p, opts.Private)
+	newest, stuck := facts.WorkOut(ctx, h, p, opts.Private)
 	if ctx.Err() != nil {
 		return finish()
 	}
@@ -174,7 +174,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		enrich(p, f)
 		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f), Texts: texts})
 	}
-	in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline, Wants: func(rule string) bool { return on[rule] }, GoVersions: goes, Ready: ready})
+	in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline, Wants: func(rule string) bool { return on[rule] }, GoVersions: goes, Newest: newest, Ready: ready})
 	say(i18n.T("Reading the source code"))
 	wg.Wait()
 	if err != nil || err1 != nil || err2 != nil {

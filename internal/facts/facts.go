@@ -36,6 +36,8 @@ type Options struct {
 	// GoVersions are releases of Go whose vulnerabilities will be wanted, see
 	// Facts.GoVersion.
 	GoVersions []string
+	// Newest has versions that are known to be the newest of npm packages.
+	Newest map[string]string
 	// Ready is called once NPM and Gone are complete. The rest may still be
 	// on its way.
 	Ready func(*Facts)
@@ -541,7 +543,7 @@ func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct m
 			f.mu.Unlock()
 			return nil
 		}
-		v, err := f.Client.NPMVersion(ctx, k.Name, "latest")
+		v, err := f.Client.NPMVersion(ctx, k.Name, cmp.Or(opts.Newest[k.Name], "latest"))
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {

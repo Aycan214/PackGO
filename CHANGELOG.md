@@ -22,8 +22,8 @@ The first version.
   frameworks and generated code, to find packages that only unused files need.
 - Quick from the first run on: PackGO reads the source code while the public databases
   answer, asks each of them many things at once but only what the chosen checks need,
-  and keeps the answers for the next run. A service that says it is busy is left alone
-  for a while.
+  and keeps the answers for the next run. A service that says it is busy is left alone.
+  If it wants that for minutes, PackGO doesn't wait: the report says what is missing.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For
   Go, whether the vulnerable package is imported.
