@@ -149,24 +149,32 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	say(i18n.Tf("Looking up %d packages", rep.Coverage.Packages))
-	if in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline}); err != nil {
-		return finish()
-	}
-	enrich(p, in.Facts)
-
-	say(i18n.T("Reading the source code"))
+	// The source code is read while the answers come in. For npm that has to
+	// wait for what the registry knows about commands and peers.
 	var wg sync.WaitGroup
 	var err1, err2 error
-	wg.Go(func() {
-		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(in.Facts), Facts: known(in.Facts)})
-	})
-	wg.Go(func() {
-		if in.Go, err2 = usage.AnalyzeGo(ctx, p, tree); err2 == nil {
-			err2 = goDetails(ctx, in, tree, opts.Offline)
+	wg.Go(func() { in.Go, err2 = usage.AnalyzeGo(ctx, p, tree) })
+	releases := map[*inventory.Manifest]goRelease{}
+	var goes []string
+	for _, m := range p.Manifests {
+		if m.Ecosystem == inventory.Go {
+			if g := releaseOf(m, tree); g.Version != "" {
+				releases[m] = g
+				goes = append(goes, g.ask)
+			}
 		}
-	})
+	}
+	ready := func(f *facts.Facts) {
+		enrich(p, f)
+		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f)})
+	}
+	in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline, Wants: func(rule string) bool { return on[rule] }, GoVersions: goes, Ready: ready})
+	say(i18n.T("Reading the source code"))
 	wg.Wait()
-	if err1 != nil || err2 != nil {
+	if err != nil || err1 != nil || err2 != nil {
+		return finish()
+	}
+	if err := goDetails(ctx, in, releases); err != nil {
 		return finish()
 	}
 	for _, u := range in.NPM {
@@ -324,28 +332,22 @@ func known(f *facts.Facts) func(*inventory.Package) (usage.Known, bool) {
 
 // goDetails builds the import graph of modules that have vulnerabilities, and
 // looks up the Go version.
-func goDetails(ctx context.Context, in *rules.Input, tree *project.Tree, offline bool) error {
+func goDetails(ctx context.Context, in *rules.Input, releases map[*inventory.Manifest]goRelease) error {
 	for _, m := range in.Project.Manifests {
 		u := in.Go[m]
 		if u == nil {
 			continue
 		}
-		v := goVersion(m, tree)
-		if v.Version != "" {
-			ask := v.Version
-			if strings.Count(ask, ".") == 1 {
-				// Without a patch number the newest patch is installed. What
-				// even that one has was only fixed in a later minor version.
-				ask += ".999"
-			}
-			vulns, err := in.Facts.GoVersion(ctx, ask)
+		v, ok := releases[m]
+		if ok {
+			vulns, err := in.Facts.GoVersion(ctx, v.ask)
 			if err != nil {
 				if in.Facts.Errors[facts.Vulns] == nil {
 					in.Facts.Errors[facts.Vulns] = err
 				}
 			}
 			v.Vulns = vulns
-			in.GoVersions[m] = v
+			in.GoVersions[m] = v.GoVersion
 		}
 		wanted := len(v.Vulns) > 0
 		for _, d := range m.Deps {
@@ -382,12 +384,28 @@ var (
 	setupFile = regexp.MustCompile(`(?m)^\s*go-version-file:\s*['"]?([^'"\s#]+)`)
 )
 
+// goRelease is a release of Go that a module is built with.
+type goRelease struct {
+	rules.GoVersion
+	ask string // the version to look up
+}
+
+func releaseOf(m *inventory.Manifest, tree *project.Tree) goRelease {
+	g := goRelease{GoVersion: goVersion(m, tree)}
+	if g.ask = g.Version; strings.Count(g.ask, ".") == 1 {
+		// Without a patch number the newest patch is installed. What even that
+		// one has was only fixed in a later minor version.
+		g.ask += ".999"
+	}
+	return g
+}
+
 // goVersion finds the Go release a module is really built with. go.mod only
 // names the oldest one that may be used, unless the CI reads it from there; a
 // Dockerfile names the one that builds the image.
 func goVersion(m *inventory.Manifest, tree *project.Tree) rules.GoVersion {
 	v := rules.GoVersion{Version: cmp.Or(m.Go.Toolchain, m.Go.GoVersion), At: scanner.Place{File: m.Path, Line: m.Go.GoLine}}
-	if v.Version == "" || v.Version == "default" || !goRelease.MatchString(v.Version) {
+	if v.Version == "" || v.Version == "default" || !goNumber.MatchString(v.Version) {
 		return rules.GoVersion{}
 	}
 	for _, f := range tree.Files {
@@ -418,7 +436,7 @@ func goVersion(m *inventory.Manifest, tree *project.Tree) rules.GoVersion {
 	return v
 }
 
-var goRelease = regexp.MustCompile(`^1\.\d+(\.\d+)?$`)
+var goNumber = regexp.MustCompile(`^1\.\d+(\.\d+)?$`)
 
 func newer(a, b string) bool {
 	x, y := strings.Split(a, "."), strings.Split(b, ".")

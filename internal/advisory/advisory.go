@@ -28,6 +28,13 @@ type Client struct {
 	// Attacks is why nobody knows which vulnerabilities are used in attacks,
 	// nil if that is known. Lookup sets it.
 	Attacks error
+	// Hit is told about a package as soon as something was found in it, so
+	// that others can go on while the details come. It must not block.
+	Hit func(eco inventory.Ecosystem, name string)
+
+	mu    sync.Mutex
+	known map[pkgKey][]*record // all that OSV has about a package
+	byID  map[string]*record
 }
 
 // Query names a package version.
@@ -83,7 +90,8 @@ type record struct {
 	Details   string    `json:"details"`
 	Aliases   []string  `json:"aliases"`
 	Published time.Time `json:"published"`
-	Withdrawn string    `json:"withdrawn"`
+	Withdrawn string    `json:"withdrawn,omitempty"`
+	Modified  time.Time `json:"modified"`
 	Severity  []struct {
 		Type  string `json:"type"`
 		Score string `json:"score"`
@@ -107,64 +115,55 @@ type affected struct {
 			LastAffected string `json:"last_affected,omitempty"`
 		} `json:"events"`
 	} `json:"ranges"`
+	Versions  []string `json:"versions,omitempty"`
 	Ecosystem struct {
 		Imports []GoImport `json:"imports"`
 	} `json:"ecosystem_specific"`
 }
 
-type hit struct {
+// shorten cuts a text that is longer than anybody reads in a report.
+func (r *record) shorten() {
+	if len(r.Details) > 4000 {
+		r.Details = strings.ToValidUTF8(r.Details[:4000], "")
+	}
+}
+
+// modified is a record that matches a query, and when it was last changed.
+type modified struct {
 	ID       string `json:"id"`
 	Modified string `json:"modified"`
 }
 
+func (m modified) at() time.Time { t, _ := time.Parse(time.RFC3339, m.Modified); return t }
+
 const (
-	osv   = "https://api.osv.dev/v1/"
-	chunk = 1000 // the most OSV takes
+	osv = "https://api.osv.dev/v1/"
+	// chunk is how many versions one question is about. OSV takes 1000, but
+	// answers several small questions sooner than a large one.
+	chunk = 200
 )
 
 // Lookup finds the vulnerabilities of all versions. The result has a key for
 // each query that has any.
 func (c *Client) Lookup(ctx context.Context, queries []Query) (map[Query][]*Vuln, error) {
-	queries = slices.Clone(queries)
-	slices.SortFunc(queries, func(a, b Query) int {
-		return cmp.Or(cmp.Compare(a.Eco, b.Eco), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
-	})
-	queries = slices.Compact(queries)
-	hits := make([][]hit, len(queries))
-	chunks := slices.Collect(slices.Chunk(queries, chunk))
-	err := httpx.Each(ctx, len(chunks), func(i int) error { return c.ids(ctx, chunks[i], hits[i*chunk:]) })
-	if err != nil {
-		return nil, err
-	}
-	modified := map[string]string{}
-	for _, list := range hits {
-		for _, h := range list {
-			modified[h.ID] = h.Modified
-		}
-	}
 	// The KEV list is large, so it comes while the records do.
 	var kev map[string]bool
 	var kevErr error
 	var wg sync.WaitGroup
-	if len(modified) > 0 {
-		wg.Go(func() { kev, kevErr = c.kev(ctx) })
-	}
 	defer wg.Wait()
-	records, err := c.records(ctx, modified)
-	if err != nil {
-		return nil, err
-	}
-	out := map[Query][]*Vuln{}
-	for i, q := range queries {
-		var list []*record
-		for _, h := range hits[i] {
-			if r := records[h.ID]; r != nil && r.Withdrawn == "" {
-				list = append(list, r)
+	out, err := c.find(ctx, queries, func(names []pkgKey) {
+		if len(names) == 0 {
+			return
+		}
+		wg.Go(func() { kev, kevErr = c.kev(ctx) })
+		if c.Hit != nil {
+			for _, k := range names {
+				c.Hit(k.eco, k.name)
 			}
 		}
-		if vs := merge(q, list); len(vs) > 0 {
-			out[q] = vs
-		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	if err := c.rate(ctx, out); err != nil {
 		return nil, err
@@ -183,8 +182,80 @@ func (c *Client) Lookup(ctx context.Context, queries []Query) (map[Query][]*Vuln
 	return out, ctx.Err()
 }
 
+// Check is Lookup without what is known about attacks, for versions that
+// somebody could move to.
+func (c *Client) Check(ctx context.Context, queries []Query) (map[Query][]*Vuln, error) {
+	return c.find(ctx, queries, nil)
+}
+
+type pkgKey struct {
+	eco  inventory.Ecosystem
+	name string
+}
+
+// find asks which records there are. As soon as it knows in which packages
+// something was found, it tells hit.
+func (c *Client) find(ctx context.Context, queries []Query, hit func([]pkgKey)) (map[Query][]*Vuln, error) {
+	queries = slices.Clone(queries)
+	slices.SortFunc(queries, func(a, b Query) int {
+		return cmp.Or(cmp.Compare(a.Eco, b.Eco), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
+	})
+	out := map[Query][]*Vuln{}
+	keep := func(q Query, list []*record) {
+		if vs := merge(q, slices.DeleteFunc(list, func(r *record) bool { return r.Withdrawn != "" })); len(vs) > 0 {
+			out[q] = vs
+		}
+	}
+	var open []Query
+	for _, q := range slices.Compact(queries) {
+		if all, ok := c.about(pkgKey{q.Eco, q.Name}); ok {
+			keep(q, slices.DeleteFunc(slices.Clone(all), func(r *record) bool { return !affects(q, r) }))
+		} else {
+			open = append(open, q)
+		}
+	}
+	hits := make([][]modified, len(open))
+	chunks := slices.Collect(slices.Chunk(open, chunk))
+	if err := httpx.Each(ctx, len(chunks), func(i int) error { return c.ids(ctx, chunks[i], hits[i*chunk:]) }); err != nil {
+		return nil, err
+	}
+	var names []pkgKey
+	wanted := map[pkgKey][]modified{}
+	for i, q := range open {
+		k := pkgKey{q.Eco, q.Name}
+		if len(hits[i]) > 0 && wanted[k] == nil {
+			names = append(names, k)
+		}
+		wanted[k] = append(wanted[k], hits[i]...)
+	}
+	if hit != nil {
+		hit(names)
+	}
+	found := make([]map[string]*record, len(names))
+	if err := httpx.Each(ctx, len(names), func(i int) (err error) {
+		found[i], err = c.records(ctx, names[i], wanted[names[i]])
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	for i, q := range open {
+		if len(hits[i]) == 0 {
+			continue
+		}
+		records := found[slices.Index(names, pkgKey{q.Eco, q.Name})]
+		var list []*record
+		for _, h := range hits[i] {
+			if r := records[h.ID]; r != nil && !slices.Contains(list, r) {
+				list = append(list, r)
+			}
+		}
+		keep(q, list)
+	}
+	return out, ctx.Err()
+}
+
 // ids asks which records match each query.
-func (c *Client) ids(ctx context.Context, queries []Query, out [][]hit) error {
+func (c *Client) ids(ctx context.Context, queries []Query, out [][]modified) error {
 	type question struct {
 		Package struct {
 			Name      string `json:"name"`
@@ -207,11 +278,11 @@ func (c *Client) ids(ctx context.Context, queries []Query, out [][]hit) error {
 		body, _ := json.Marshal(map[string]any{"queries": todo})
 		var a struct {
 			Results []struct {
-				Vulns []hit  `json:"vulns"`
-				Next  string `json:"next_page_token"`
+				Vulns []modified `json:"vulns"`
+				Next  string     `json:"next_page_token"`
 			} `json:"results"`
 		}
-		if err := c.H.GetJSON(ctx, httpx.Request{URL: osv + "querybatch", Body: body, TTL: time.Hour}, &a); err != nil {
+		if err := c.H.GetJSON(ctx, httpx.Request{URL: osv + "querybatch", Body: body, TTL: time.Hour, Hurry: 1500 * time.Millisecond}, &a); err != nil {
 			return err
 		}
 		if len(a.Results) != len(todo) {
@@ -232,26 +303,114 @@ func (c *Client) ids(ctx context.Context, queries []Query, out [][]hit) error {
 	return nil
 }
 
-// records fetches the full text of advisories.
-func (c *Client) records(ctx context.Context, modified map[string]string) (map[string]*record, error) {
-	ids := make([]string, 0, len(modified))
-	for id := range modified {
-		ids = append(ids, id)
+// about returns all records about a package, if they are known by now.
+func (c *Client) about(k pkgKey) ([]*record, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	list, ok := c.known[k]
+	return list, ok
+}
+
+// records returns the text of the wanted advisories about a package. It asks
+// for all there are about it: one question instead of one for each, and the
+// answer also tells which other version is free of them.
+func (c *Client) records(ctx context.Context, k pkgKey, wanted []modified) (map[string]*record, error) {
+	newest := ""
+	for _, w := range wanted {
+		newest = max(newest, w.Modified)
 	}
-	slices.Sort(ids)
-	out := make(map[string]*record, len(ids))
+	byID := map[string]*record{}
+	missing := func(fresh bool) (out []modified) {
+		for _, w := range wanted {
+			if r := byID[w.ID]; r == nil || fresh && r.Modified.Before(w.at()) {
+				if !slices.Contains(out, w) {
+					out = append(out, w)
+				}
+			}
+		}
+		return out
+	}
+	list, err := c.all(ctx, k, "")
+	fill := func() {
+		for _, r := range list {
+			byID[r.ID] = r
+		}
+	}
+	if fill(); err == nil && len(missing(true)) > 0 {
+		// The kept answer is older than one of the records.
+		list, err = c.all(ctx, k, newest)
+		fill()
+	}
 	var mu sync.Mutex
-	err := httpx.Each(ctx, len(ids), func(i int) error {
-		r, err := c.record(ctx, ids[i], modified[ids[i]])
+	open := missing(false)
+	if err2 := httpx.Each(ctx, len(open), func(i int) error {
+		r, err := c.record(ctx, open[i].ID, open[i].Modified)
 		if errors.Is(err, httpx.ErrNotFound) {
 			return nil // withdrawn between the two questions
+		} else if err != nil {
+			return err
 		}
 		mu.Lock()
-		out[ids[i]] = r
-		mu.Unlock()
-		return err
-	})
-	return out, err
+		defer mu.Unlock()
+		byID[r.ID] = r
+		list = append(list, r)
+		return nil
+	}); err2 != nil {
+		return nil, err2
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.known == nil {
+		c.known, c.byID = map[pkgKey][]*record{}, map[string]*record{}
+	}
+	if err == nil {
+		c.known[k] = list
+	}
+	for id, r := range byID {
+		if c.byID[id] == nil {
+			c.byID[id] = r
+		}
+	}
+	return byID, nil
+}
+
+// all asks for every record about a package. The tag is part of the cache key.
+func (c *Client) all(ctx context.Context, k pkgKey, tag string) ([]*record, error) {
+	var q struct {
+		Package struct {
+			Name      string `json:"name"`
+			Ecosystem string `json:"ecosystem"`
+		} `json:"package"`
+		Page string `json:"page_token,omitempty"`
+	}
+	q.Package.Name, q.Package.Ecosystem = k.name, string(k.eco)
+	type page struct {
+		Vulns []*record `json:"vulns"`
+		Next  string    `json:"next_page_token,omitempty"`
+	}
+	var out []*record
+	for range 50 {
+		body, _ := json.Marshal(q)
+		var a page
+		if err := c.H.GetJSON(ctx, httpx.Request{URL: osv + "query", Body: body, Tag: tag, TTL: 6 * time.Hour, Hurry: 1500 * time.Millisecond, Max: 64 << 20, Reduce: func(data []byte) ([]byte, error) {
+			var a page
+			if err := json.Unmarshal(data, &a); err != nil {
+				return nil, err
+			}
+			for _, r := range a.Vulns {
+				r.shorten()
+				r.Affected = slices.DeleteFunc(r.Affected, func(x affected) bool { return x.Package.Name != k.name || x.Package.Ecosystem != string(k.eco) })
+			}
+			return json.Marshal(a)
+		}}, &a); err != nil {
+			return nil, err
+		}
+		if out = append(out, a.Vulns...); a.Next == "" {
+			return out, nil
+		}
+		q.Page = a.Next
+	}
+	return nil, errors.New("OSV: the answer has no end")
 }
 
 func (c *Client) record(ctx context.Context, id, modified string) (*record, error) {
@@ -259,15 +418,19 @@ func (c *Client) record(ctx context.Context, id, modified string) (*record, erro
 	if modified != "" {
 		ttl = 30 * 24 * time.Hour // a change gives it a new tag
 	}
+	c.mu.Lock()
+	have := c.byID[id]
+	c.mu.Unlock()
+	if have != nil && modified == "" {
+		return have, nil
+	}
 	var r record
-	err := c.H.GetJSON(ctx, httpx.Request{URL: osv + "vulns/" + url.PathEscape(id), Tag: modified, TTL: ttl, Reduce: func(data []byte) ([]byte, error) {
+	err := c.H.GetJSON(ctx, httpx.Request{URL: osv + "vulns/" + url.PathEscape(id), Tag: modified, TTL: ttl, Hurry: 1500 * time.Millisecond, Reduce: func(data []byte) ([]byte, error) {
 		var r record
 		if err := json.Unmarshal(data, &r); err != nil {
 			return nil, err
 		}
-		if len(r.Details) > 4000 {
-			r.Details = strings.ToValidUTF8(r.Details[:4000], "")
-		}
+		r.shorten()
 		return json.Marshal(r)
 	}}, &r)
 	if err != nil {
@@ -399,8 +562,68 @@ func compare(eco inventory.Ecosystem, a, b string) int {
 	if eco == inventory.Go {
 		return gosemver.Compare("v"+strings.TrimPrefix(a, "v"), "v"+strings.TrimPrefix(b, "v"))
 	}
-	c, _ := semver.Compare(a, b)
+	c, _ := semver.Compare(whole(a), whole(b))
 	return c
+}
+
+// whole adds what a record left out: some say 13.0 for 13.0.0.
+func whole(v string) string {
+	if strings.ContainsAny(v, "-+") {
+		return v
+	}
+	for strings.Count(v, ".") < 2 {
+		v += ".0"
+	}
+	return v
+}
+
+// affects reports whether a record is about this version, the way OSV works
+// it out: the version is listed, or it lies in a range.
+func affects(q Query, r *record) bool {
+	version := strings.TrimSuffix(strings.TrimPrefix(q.Version, "v"), "+incompatible")
+	for _, a := range r.Affected {
+		if a.Package.Name != q.Name || a.Package.Ecosystem != string(q.Eco) {
+			continue
+		}
+		if slices.Contains(a.Versions, version) {
+			return true
+		}
+		if _, in := a.ends(q); in {
+			return true
+		}
+	}
+	return false
+}
+
+// ends reports whether a version lies in one of the ranges, and the first
+// fixed version after it.
+func (a *affected) ends(q Query) (fixed string, in bool) {
+	for _, rg := range a.Ranges {
+		if rg.Type != "SEMVER" && rg.Type != "ECOSYSTEM" {
+			continue
+		}
+		start, inside := "", false
+		for _, e := range rg.Events {
+			switch {
+			case e.Introduced != "":
+				start = e.Introduced
+				inside = start == "0" || compare(q.Eco, q.Version, start) >= 0
+			case e.Fixed != "":
+				if inside && compare(q.Eco, q.Version, e.Fixed) < 0 {
+					in = true
+					if fixed == "" || compare(q.Eco, e.Fixed, fixed) < 0 {
+						fixed = e.Fixed
+					}
+				}
+				inside = false
+			case e.LastAffected != "":
+				in = in || inside && compare(q.Eco, q.Version, e.LastAffected) <= 0
+				inside = false
+			}
+		}
+		in = in || inside
+	}
+	return fixed, in
 }
 
 // applies finds the version that ends the affected range around the
@@ -410,31 +633,9 @@ func applies(q Query, r *record) (fixed string, imports []GoImport) {
 		if a.Package.Name != q.Name || a.Package.Ecosystem != string(q.Eco) {
 			continue
 		}
-		in := false
-		for _, rg := range a.Ranges {
-			if rg.Type != "SEMVER" && rg.Type != "ECOSYSTEM" {
-				continue
-			}
-			start, inside := "", false
-			for _, e := range rg.Events {
-				switch {
-				case e.Introduced != "":
-					start = e.Introduced
-					inside = start == "0" || compare(q.Eco, q.Version, start) >= 0
-				case e.Fixed != "":
-					if inside && compare(q.Eco, q.Version, e.Fixed) < 0 {
-						in = true
-						if fixed == "" || compare(q.Eco, e.Fixed, fixed) < 0 {
-							fixed = e.Fixed
-						}
-					}
-					inside = false
-				case e.LastAffected != "":
-					in = in || inside && compare(q.Eco, q.Version, e.LastAffected) <= 0
-					inside = false
-				}
-			}
-			in = in || inside
+		end, in := a.ends(q)
+		if end != "" && (fixed == "" || compare(q.Eco, end, fixed) < 0) {
+			fixed = end
 		}
 		if in || len(a.Ranges) == 0 {
 			imports = append(imports, a.Ecosystem.Imports...)
@@ -543,7 +744,7 @@ func (c *Client) epss(ctx context.Context, cves []string) (map[string]float64, e
 	var mu sync.Mutex
 	err := httpx.Each(ctx, len(chunks), func(i int) error {
 		var a struct{ Data []struct{ CVE, EPSS string } }
-		if err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.first.org/data/v1/epss?cve=" + strings.Join(chunks[i], ","), TTL: 24 * time.Hour, Patience: 12 * time.Second}, &a); err != nil {
+		if err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.first.org/data/v1/epss?cve=" + strings.Join(chunks[i], ","), TTL: 24 * time.Hour, Patience: 12 * time.Second, Hurry: 1500 * time.Millisecond}, &a); err != nil {
 			return err
 		}
 		mu.Lock()

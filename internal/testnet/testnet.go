@@ -397,12 +397,22 @@ func (w *World) osv(p string, body []byte) any {
 		return nil
 	}
 	var q struct {
+		Package struct{ Name, Ecosystem string }
 		Queries []struct {
 			Package struct{ Name, Ecosystem string }
 			Version string
 		}
 	}
 	_ = json.Unmarshal(body, &q)
+	if p == "query" { // all about a package
+		list := []any{}
+		for _, v := range w.Vulns {
+			if v.Package == q.Package.Name && v.Go == (q.Package.Ecosystem == "Go") {
+				list = append(list, v.record())
+			}
+		}
+		return m{"vulns": list}
+	}
 	list := []m{}
 	for _, x := range q.Queries {
 		hits := []m{}

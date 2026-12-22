@@ -71,6 +71,17 @@ type Client struct {
 	// failed counts the requests to a host that failed in a row. A service
 	// that can't be reached is not worth waiting for a thousand times.
 	failed map[string]int
+	// again counts the questions that were put a second time, by host.
+	again map[string]int
+	// open are the questions that wait for an answer, by cache key.
+	open map[string]*question
+}
+
+// question is one that several callers may wait for.
+type question struct {
+	done chan struct{}
+	data []byte
+	err  error
 }
 
 const giveUp = 5
@@ -120,7 +131,7 @@ func New(o Options) *Client {
 		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, open: map[string]*question{}}
 	for host := range hosts {
 		c.slots[host] = make(chan struct{}, atOnce(host))
 	}
@@ -172,6 +183,9 @@ type Request struct {
 	// Patience is the most time to spend on it, all tries together, if the
 	// result is worth less than the wait. 0 is no limit of its own.
 	Patience time.Duration
+	// Hurry is how long an answer usually takes at the most. After that the
+	// question is put a second time, and the first answer counts.
+	Hurry time.Duration
 	// Max limits the size of the answer.
 	Max int64
 	// Reduce turns a large answer into the part that is worth keeping.
@@ -204,6 +218,30 @@ func (c *Client) Do(ctx context.Context, r Request) ([]byte, error) {
 	if c.offline {
 		return nil, ErrOffline
 	}
+	c.mu.Lock()
+	q := c.open[key]
+	if q != nil {
+		c.mu.Unlock()
+		select {
+		case <-q.done:
+			return q.data, q.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	q = &question{done: make(chan struct{})}
+	c.open[key] = q
+	c.mu.Unlock()
+	q.data, q.err = c.ask(ctx, r, u, key)
+	c.mu.Lock()
+	delete(c.open, key)
+	c.mu.Unlock()
+	close(q.done)
+	return q.data, q.err
+}
+
+// ask puts a question to the service and keeps the answer.
+func (c *Client) ask(ctx context.Context, r Request, u *url.URL, key string) ([]byte, error) {
 	select {
 	case c.slots[u.Host] <- struct{}{}:
 		defer func() { <-c.slots[u.Host] }()
@@ -269,7 +307,7 @@ func (c *Client) GetJSON(ctx context.Context, r Request, out any) error {
 func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 	const tries = 4
 	for try := 1; ; try++ {
-		data, wait, err := c.once(ctx, r)
+		data, wait, err := c.hurry(ctx, r)
 		if err == nil || errors.Is(err, ErrNotFound) || wait < 0 || try == tries {
 			return data, err
 		}
@@ -280,6 +318,58 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 		case <-time.After(min(wait, 20*time.Second)):
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		}
+	}
+}
+
+// mayRepeat reports whether a host can be asked the same once more. Only few
+// questions get stuck. If many do, the connection is slow or the service has
+// too much to do, and more questions make that worse.
+func (c *Client) mayRepeat(host string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.stats[host]
+	if c.failed[host] > 0 || s == nil || c.again[host] >= 2+s.Requests/20 {
+		return false
+	}
+	c.again[host]++
+	s.Requests++
+	return true
+}
+
+// hurry makes one attempt, or two at the same time if the first takes long.
+func (c *Client) hurry(ctx context.Context, r Request) ([]byte, time.Duration, error) {
+	if r.Hurry == 0 {
+		return c.once(ctx, r)
+	}
+	type answer struct {
+		data []byte
+		wait time.Duration
+		err  error
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	got := make(chan answer, 2)
+	try := func() {
+		var a answer
+		a.data, a.wait, a.err = c.once(ctx, r)
+		got <- a
+	}
+	go try()
+	late := time.NewTimer(r.Hurry)
+	defer late.Stop()
+	open := 1
+	for {
+		select {
+		case a := <-got:
+			if open--; a.err == nil || errors.Is(a.err, ErrNotFound) || open == 0 {
+				return a.data, a.wait, a.err
+			}
+		case <-late.C:
+			if u, err := url.Parse(r.URL); err == nil && c.mayRepeat(u.Host) {
+				open++
+				go try()
+			}
 		}
 	}
 }

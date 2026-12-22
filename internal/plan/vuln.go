@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Aycan214/packgo/internal/advisory"
 	"github.com/Aycan214/packgo/internal/facts"
@@ -437,6 +438,7 @@ func (p *planner) options(r *root) {
 			inRange = x.Version
 		}
 	}
+	var wg sync.WaitGroup
 	for _, version := range []string{inRange, r.safe, sameMajor, latest} {
 		if version == "" || slices.ContainsFunc(r.options, func(o *option) bool { return o.version == version }) || len(r.options) > 0 && compare(version, r.pkg.Version) <= 0 {
 			continue
@@ -451,17 +453,20 @@ func (p *planner) options(r *root) {
 			}
 		}
 		slices.SortFunc(older, func(a, b string) int { return compare(b, a) })
-		for _, v := range older[:min(len(older), 3)] {
-			tree, err := p.in.Facts.Client.Tree(p.ctx, r.pkg.Name, v)
-			if err != nil {
-				continue
-			}
-			tree[r.pkg.Name] = append(slices.DeleteFunc(tree[r.pkg.Name], func(x string) bool { return x == v }), version)
-			o.tree = tree
-			break
-		}
 		r.options = append(r.options, o)
+		wg.Go(func() {
+			for _, v := range older[:min(len(older), 3)] {
+				tree, err := p.in.Facts.Client.Tree(p.ctx, r.pkg.Name, v)
+				if err != nil {
+					continue
+				}
+				tree[r.pkg.Name] = append(slices.DeleteFunc(tree[r.pkg.Name], func(x string) bool { return x == v }), version)
+				o.tree = tree
+				break
+			}
+		})
 	}
+	wg.Wait()
 	slices.SortStableFunc(r.options, func(a, b *option) int { return compare(a.version, b.version) })
 }
 

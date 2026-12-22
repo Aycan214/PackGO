@@ -30,6 +30,19 @@ type Options struct {
 	Private []string
 	Now     time.Time
 	Offline bool
+	// Wants reports whether a rule runs, nil for all of them. What only
+	// others need is not asked for.
+	Wants func(rule string) bool
+	// GoVersions are releases of Go whose vulnerabilities will be wanted, see
+	// Facts.GoVersion.
+	GoVersions []string
+	// Ready is called once NPM and Gone are complete. The rest may still be
+	// on its way.
+	Ready func(*Facts)
+}
+
+func (o *Options) wants(rules ...string) bool {
+	return o.Wants == nil || slices.ContainsFunc(rules, o.Wants)
 }
 
 // Facts is everything the services said.
@@ -63,7 +76,8 @@ type Facts struct {
 	Errors map[Purpose]error
 
 	Client *registry.Client
-	h      *httpx.Client
+	adv    *advisory.Client
+	goes   map[string][]*advisory.Vuln // by release of Go
 	mu     sync.Mutex
 }
 
@@ -195,7 +209,7 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 		NPM: map[string]*registry.NPMVersion{}, Gone: map[string]bool{}, Latest: map[string]*registry.NPMVersion{}, Unknown: map[string]bool{},
 		Infos: map[registry.Key]registry.Info{}, Go: map[string]*registry.GoModule{}, Major: map[string]GoMajor{}, Repos: map[string]registry.Repo{},
 		Vulns: map[advisory.Query][]*advisory.Vuln{}, Safe: map[advisory.Query]string{}, Before: map[string][]*registry.NPMVersion{}, Similar: map[string]Lookalike{},
-		Errors: map[Purpose]error{}, Client: &registry.Client{H: h}, h: h,
+		Errors: map[Purpose]error{}, Client: &registry.Client{H: h}, adv: &advisory.Client{H: h}, goes: map[string][]*advisory.Vuln{},
 	}
 	x := newPrivacy(p, opts.Private)
 	settings := map[*inventory.Lockfile]*inventory.Settings{}
@@ -264,45 +278,77 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 	}
 
 	var wg sync.WaitGroup
-	wg.Go(func() { f.vulns(ctx, asked) })
-	wg.Go(func() { f.dates(ctx, asked) })
-	wg.Go(func() { f.versions(ctx, asked) })
-	wg.Go(func() { f.newest(ctx, asked, direct) })
-	wg.Wait()
-	wg.Go(func() { f.repos(ctx, direct) })
-	wg.Go(func() { f.before(ctx, asked, opts.Now) })
-	wg.Go(func() { f.similar(ctx, direct) })
+	dates, versions := make(chan struct{}), make(chan struct{})
+	wg.Go(func() { f.vulns(ctx, asked, opts.GoVersions) })
+	wg.Go(func() { defer close(dates); f.dates(ctx, asked) })
+	wg.Go(func() { defer close(versions); f.versions(ctx, asked) })
+	wg.Go(func() {
+		f.newest(ctx, asked, direct, &opts)
+		if opts.wants("upkeep.abandoned") {
+			f.repos(ctx, direct)
+		}
+	})
+	if opts.wants("supply.provenance-lost") {
+		wg.Go(func() { <-dates; <-versions; f.before(ctx, asked, opts.Now) })
+	}
+	if opts.wants("supply.similar-name") {
+		wg.Go(func() { f.similar(ctx, direct) })
+	}
+	if opts.Ready != nil {
+		wg.Go(func() { <-versions; opts.Ready(f) })
+	}
 	wg.Wait()
 	return f, ctx.Err()
 }
 
-func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package) {
+func goQuery(version string) advisory.Query {
+	return advisory.Query{Eco: inventory.Go, Name: "stdlib", Version: version}
+}
+
+func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []string) {
 	var qs []advisory.Query
 	for _, pkg := range asked {
 		qs = append(qs, Query(pkg))
 	}
-	c := &advisory.Client{H: f.h}
-	found, err := c.Lookup(ctx, qs)
+	for _, v := range goes {
+		qs = append(qs, goQuery(v))
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	f.adv.Hit = func(eco inventory.Ecosystem, name string) {
+		if name != "stdlib" { // safe will want them
+			wg.Go(func() { _, _ = f.Client.Releases(ctx, eco, name) })
+		}
+	}
+	found, err := f.adv.Lookup(ctx, qs)
+	f.adv.Hit = nil
 	if err != nil {
 		f.fail(Vulns, err)
 		return
 	}
-	f.fail(Attacks, c.Attacks)
+	f.fail(Attacks, f.adv.Attacks)
+	for _, v := range goes {
+		f.goes[v] = found[goQuery(v)]
+		delete(found, goQuery(v))
+	}
 	f.Vulns = found
-	f.safe(ctx, c, found)
+	f.safe(ctx, found)
 }
 
 // GoVersion looks up the vulnerabilities of a Go release.
 func (f *Facts) GoVersion(ctx context.Context, version string) ([]*advisory.Vuln, error) {
-	q := advisory.Query{Eco: inventory.Go, Name: "stdlib", Version: version}
-	found, err := (&advisory.Client{H: f.h}).Lookup(ctx, []advisory.Query{q})
+	if vs, ok := f.goes[version]; ok {
+		return vs, nil
+	}
+	q := goQuery(version)
+	found, err := f.adv.Lookup(ctx, []advisory.Query{q})
 	return found[q], err
 }
 
 // Lookup asks for the vulnerabilities of further versions.
 func (f *Facts) Lookup(ctx context.Context, qs []advisory.Query) (map[advisory.Query][]*advisory.Vuln, error) {
 	qs = slices.DeleteFunc(slices.Clone(qs), func(q advisory.Query) bool { return f.Client.Held[registry.Key{Eco: q.Eco, Name: q.Name}] })
-	return (&advisory.Client{H: f.h}).Lookup(ctx, qs)
+	return f.adv.Check(ctx, qs)
 }
 
 // Prerelease reports whether a version is a preview.
@@ -311,7 +357,7 @@ func Prerelease(eco inventory.Ecosystem, v string) bool { return prerelease(eco,
 // safe finds the nearest release that fixes everything known. The fixed
 // version of one advisory can have the next one, so every candidate is looked
 // up again.
-func (f *Facts) safe(ctx context.Context, c *advisory.Client, found map[advisory.Query][]*advisory.Vuln) {
+func (f *Facts) safe(ctx context.Context, found map[advisory.Query][]*advisory.Vuln) {
 	type state struct {
 		q        advisory.Query
 		releases []registry.Release
@@ -345,7 +391,7 @@ func (f *Facts) safe(ctx context.Context, c *advisory.Client, found map[advisory
 		if len(qs) == 0 {
 			break
 		}
-		again, err := c.Lookup(ctx, qs)
+		again, err := f.adv.Check(ctx, qs)
 		if err != nil {
 			return
 		}
@@ -458,13 +504,13 @@ func (f *Facts) versions(ctx context.Context, asked []*inventory.Package) {
 	})
 }
 
-func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct map[registry.Key]bool) {
+func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct map[registry.Key]bool, opts *Options) {
 	var names []registry.Key
 	for k := range direct {
 		names = append(names, k)
 	}
 	for _, pkg := range asked { // retractions matter for every module
-		if k := (registry.Key{Eco: pkg.Ecosystem, Name: pkg.Name}); pkg.Ecosystem == inventory.Go && !direct[k] {
+		if k := (registry.Key{Eco: pkg.Ecosystem, Name: pkg.Name}); pkg.Ecosystem == inventory.Go && !direct[k] && opts.wants("upkeep.retracted") {
 			names = append(names, k)
 		}
 	}
@@ -480,7 +526,7 @@ func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct m
 				return nil
 			}
 			var major GoMajor
-			if direct[k] {
+			if direct[k] && opts.wants("upkeep.major-behind", "upkeep.abandoned") {
 				if major.Path, major.Version, err = f.Client.GoNextMajor(ctx, k.Name); err != nil {
 					f.fail(Newest, err)
 				}
@@ -551,6 +597,7 @@ const Stale = 3 * 365 * 24 * time.Hour
 
 func (f *Facts) repos(ctx context.Context, direct map[registry.Key]bool) {
 	var ids []string
+	f.mu.Lock() // others still add to what Newest and Repo read
 	for k := range direct {
 		if _, at := f.Newest(k.Eco, k.Name); !at.IsZero() && time.Since(at) > Stale {
 			if r := f.Repo(k.Eco, k.Name); r != "" {
@@ -558,6 +605,7 @@ func (f *Facts) repos(ctx context.Context, direct map[registry.Key]bool) {
 			}
 		}
 	}
+	f.mu.Unlock()
 	if len(ids) == 0 {
 		return
 	}
@@ -571,14 +619,20 @@ func (f *Facts) repos(ctx context.Context, direct map[registry.Key]bool) {
 const Recent = 180 * 24 * time.Hour
 
 func (f *Facts) before(ctx context.Context, asked []*inventory.Package, now time.Time) {
-	var list []*inventory.Package
+	type release struct {
+		*inventory.Package
+		at time.Time
+	}
+	var list []release
+	f.mu.Lock() // dates of other versions still come in
 	for _, pkg := range asked {
 		if v := f.NPM[pkg.ID()]; v != nil && !v.Provenance {
 			if at := f.Infos[Key(pkg)].Published; !at.IsZero() && now.Sub(at) < Recent {
-				list = append(list, pkg)
+				list = append(list, release{pkg, at})
 			}
 		}
 	}
+	f.mu.Unlock()
 	_ = httpx.Each(ctx, len(list), func(i int) error {
 		pkg := list[i]
 		releases, err := f.Client.Releases(ctx, pkg.Ecosystem, pkg.Name)
@@ -588,7 +642,7 @@ func (f *Facts) before(ctx context.Context, asked []*inventory.Package, now time
 			}
 			return nil
 		}
-		at := f.Infos[Key(pkg)].Published
+		at := pkg.at
 		var out []*registry.NPMVersion
 		newest := !slices.ContainsFunc(releases, func(r registry.Release) bool {
 			c, ok := semver.Compare(r.Version, pkg.Version)

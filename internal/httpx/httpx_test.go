@@ -157,3 +157,64 @@ func TestPatience(t *testing.T) {
 		t.Errorf("the failure is not in the statistics: %+v", s)
 	}
 }
+
+// Now and then a service answers one question after ten seconds that it
+// usually answers after one. Asking again is faster, but must stay rare.
+func TestSecondTry(t *testing.T) {
+	var n atomic.Int32
+	stuck := func(int32) bool { return false }
+	c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		if stuck(n.Add(1)) {
+			<-r.Context().Done()
+			return 503, "", nil
+		}
+		return 200, "{}", nil
+	})})
+	ask := func(i int) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://api.osv.dev/" + strconv.Itoa(i), Hurry: 20 * time.Millisecond, Patience: 300 * time.Millisecond})
+		return err
+	}
+	stuck = func(i int32) bool { return i == 1 }
+	began := time.Now()
+	if err := ask(0); err != nil || n.Load() != 2 || time.Since(began) > 250*time.Millisecond {
+		t.Errorf("%d requests, %v after %s", n.Load(), err, time.Since(began))
+	}
+	for i := range 10 {
+		if err := ask(i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.Load() != 12 {
+		t.Errorf("%d requests for eleven questions, only one of which got stuck", n.Load())
+	}
+	// If everything is slow, then it is the connection, and more questions
+	// would make it worse.
+	n.Store(0)
+	stuck = func(int32) bool { return true }
+	for i := range 4 {
+		_ = ask(100 + i)
+	}
+	if n.Load() > 6 {
+		t.Errorf("%d requests for four questions over a slow line", n.Load())
+	}
+}
+
+// Two parts of a scan that want to know the same get one answer.
+func TestSameQuestionOnce(t *testing.T) {
+	var n atomic.Int32
+	c := New(Options{Dir: "off", Transport: fake(func(*http.Request) (int, string, http.Header) {
+		n.Add(1)
+		time.Sleep(30 * time.Millisecond)
+		return 200, `{"a": 1}`, nil
+	})})
+	err := Each(t.Context(), 20, func(i int) error {
+		var x struct{ A int }
+		if err := c.GetJSON(t.Context(), Request{URL: "https://registry.npmjs.org/x"}, &x); err != nil || x.A != 1 {
+			t.Errorf("%+v %v", x, err)
+		}
+		return nil
+	})
+	if err != nil || n.Load() != 1 {
+		t.Errorf("%d requests, %v", n.Load(), err)
+	}
+}
