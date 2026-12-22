@@ -5,11 +5,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Aycan214/packgo/internal/project"
 )
 
-func analyzeAll(t *testing.T, files map[string]string) map[string]*Result {
+// write puts the files of a project into a folder of its own.
+func write(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range files {
@@ -21,19 +20,12 @@ func analyzeAll(t *testing.T, files map[string]string) map[string]*Result {
 			t.Fatal(err)
 		}
 	}
-	p, tree, err := project.Load(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := AnalyzeNPM(t.Context(), p, tree, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	all := map[string]*Result{}
-	for m, r := range res {
-		all[m.Dir] = r
-	}
-	return all
+	return dir
+}
+
+func analyzeAll(t *testing.T, files map[string]string) map[string]*Result {
+	t.Helper()
+	return analyzeWith(t, files, Options{})
 }
 
 // analyze returns the result for the root, or for the only package there is.
@@ -60,7 +52,7 @@ func TestVerdicts(t *testing.T) {
 		{"left-pad", "README.md", "uses left-pad", ProbablyUnused},
 		{"left-pad", "src/a.js", "load('left-pad')", Unclear},
 		{"eslint-plugin-react", ".eslintrc.json", `{"extends": ["plugin:react/recommended"]}`, Used},
-		{"eslint-plugin-react", "tsconfig.json", `{"compilerOptions": {"jsx": "react"}}`, Unclear},
+		{"eslint-plugin-react", "tsconfig.json", `{"compilerOptions": {"jsx": "react"}}`, Unused},
 		{"@babel/preset-env", "babel.config.js", "module.exports = {presets: ['@babel/env']}", Used},
 		{"marked", "demo.html", `<script src="node_modules/marked/marked.js"></script>`, Used},
 		{"typescript", "src/a.ts", "let x", Used},
@@ -189,6 +181,30 @@ func TestIdleFiles(t *testing.T) {
 		"through a package of its name":  {map[string]string{"src/components/ui/graph.tsx": "", "src/components/ui/chart.tsx": "import 'chart'"}, true},
 		"next to a page of Next.js":      {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "next": "16"}}`, "src/components/ui/graph.tsx": "", "app/x/graph.tsx": "import 'chart'"}, true},
 		"a page of Next.js":              {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "next": "16"}}`, "src/components/ui/graph.tsx": "", "app/x/page.tsx": "import 'chart'"}, false},
+		"code made by a tool":            {map[string]string{".gitignore": "made/", "src/app.tsx": "import '@/components/ui/button'; import '../made/x'"}, true},
+		"computed, with a bundler":       {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "vite": "5"}}`, "src/app.tsx": "import(x)"}, true},
+		"computed, without one":          {map[string]string{"src/app.tsx": "import(x)"}, false},
+		"an address and a comment":       {map[string]string{"src/app.tsx": "//graph\nlet x = 'https://graph.test/docs'"}, true},
+		"a list of files in the docs":    {map[string]string{"README.md": "- src/components/ui/graph.tsx draws"}, true},
+		"index of a folder":              {map[string]string{"src/components/ui/index.ts": "export * from './graph'"}, true},
+		"index of a folder, imported":    {map[string]string{"src/components/ui/index.ts": "export * from './graph'", "src/app.tsx": "import '@/components/ui'"}, false},
+		"code in another folder":         {map[string]string{"src/components/ui/graph.tsx": "", "src/domain/graph.ts": "import 'chart'; export const x = 1"}, true},
+		"the same, named in quotes":      {map[string]string{"src/components/ui/graph.tsx": "", "src/domain/graph.ts": "import 'chart'; export const x = 1", "x.json": `["graph"]`}, false},
+		"the same, named in the docs":    {map[string]string{"src/components/ui/graph.tsx": "", "src/domain/graph.ts": "import 'chart'; export const x = 1", "README.md": "see domain/graph.ts"}, false},
+		"a script in another folder":     {map[string]string{"src/components/ui/graph.tsx": "", "src/domain/graph.ts": "import 'chart'"}, false},
+		"functions that a service finds": {map[string]string{"src/components/ui/graph.tsx": "", "convex/graph.ts": "import 'chart'; export const x = 1"}, false},
+		"a library with a closed list":   {map[string]string{"package.json": `{"name": "t", "exports": {".": "./src/main.tsx"}, "version": "1.0.0", "dependencies": {"chart": "1"}}`}, true},
+		"a library with a pattern":       {map[string]string{"package.json": `{"name": "t", "exports": {"./*": "./src/*.tsx"}, "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
+		"a class of Tailwind":            {map[string]string{"src/app.tsx": "let c = 'group-data-[viewport=false]/graph:bg-x'"}, true},
+		"a slash next to file functions": {map[string]string{"src/x.ts": "import fs from 'fs'; p.split('/')"}, true},
+		"a file below is read":           {map[string]string{"src/x/y.ts": "import fs from 'fs'; fs.readFileSync(new URL(`../${name}`, import.meta.url))"}, true},
+		"the folder above is read":       {map[string]string{"src/x/y.ts": "import fs from 'fs'; fs.readdirSync('..')"}, false},
+		"a comment in a string":          {map[string]string{"src/x.ts": "let c = '/* made by a tool */'; let d = '/*'"}, true},
+		"a folder in a folder is read":   {map[string]string{"src/x.ts": "import fs from 'fs'\nlet a = 'b'\nfs.readdirSync(path.join(root, 'src', 'proto'))"}, true},
+		"two folders are read":           {map[string]string{"src/x.ts": "import fs from 'fs'; for (const d of ['proto', 'components']) fs.readdirSync(d)"}, false},
+		"sample in the documentation":    {map[string]string{"README.md": "```js\nimport G from './components/ui/graph'\n```\n"}, true},
+		"the word index":                 {map[string]string{"src/components/ui/graph.tsx": "", "src/router/index.ts": "import 'chart'; export const r = 1", "src/app.tsx": "x('index')"}, true},
+		"a view that an idle file names": {map[string]string{"src/components/ui/graph.tsx": "", "src/router/index.ts": "export const r = 1; import '../views/Load.vue'", "src/views/Load.vue": "<script>import 'chart'</script>"}, true},
 		"a published library":            {map[string]string{"package.json": `{"name": "t", "main": "src/main.tsx", "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
 	} {
 		files := map[string]string{"package.json": pkg}
@@ -226,7 +242,7 @@ func TestLeaningOnUnused(t *testing.T) {
 			}
 		}
 	}
-	check(map[string]Verdict{"kit": Unused, "styled": ProbablyUnused, "base": ProbablyUnused, "@types/kit": ProbablyUnused, "deep": Used, "form": Used, "valid": Used, "@types/form": Used, "maybe": Unclear, "sass": ProbablyUnused})
+	check(map[string]Verdict{"kit": Unused, "styled": ProbablyUnused, "base": ProbablyUnused, "@types/kit": ProbablyUnused, "deep": Used, "form": Used, "valid": Used, "@types/form": Used, "maybe": ProbablyUnused, "sass": ProbablyUnused})
 	files["src/b.vue"] = `<style lang="scss">a {}</style>`
 	check(map[string]Verdict{"sass": Unclear})
 	delete(files, "src/b.vue")
@@ -235,7 +251,7 @@ func TestLeaningOnUnused(t *testing.T) {
 }
 
 func TestNamesOfNode(t *testing.T) {
-	const code = "import fs from 'fs'; import url from 'url'; import 'util/'"
+	const code = "import url from 'url'; import 'util/'"
 	for name, c := range map[string]struct {
 		extra string
 		want  map[string]Verdict
@@ -244,7 +260,7 @@ func TestNamesOfNode(t *testing.T) {
 		"bundled":   {`"private": true, "devDependencies": {"vite": "7"}`, map[string]Verdict{"fs": ProbablyUnused, "url": Used, "util": Used}},
 		"published": {`"version": "1.0.0", "main": "src/a.js"`, map[string]Verdict{"fs": ProbablyUnused, "url": Used, "util": Used}},
 	} {
-		r := analyze(t, map[string]string{"package.json": `{"name": "t", ` + c.extra + `, "dependencies": {"fs": "0", "url": "0", "util": "0"}}`, "src/a.js": code})
+		r := analyze(t, map[string]string{"package.json": `{"name": "t", ` + c.extra + `, "dependencies": {"fs": "0", "url": "0", "util": "0"}}`, "src/a.js": code, "src/b.js": "import fs from 'fs'"})
 		for p, want := range c.want {
 			if u := r.Uses[p]; u.Verdict != want {
 				t.Errorf("%s: %s: verdict %d (%s), want %d", name, p, u.Verdict, u.Reason, want)
@@ -260,12 +276,13 @@ func TestAnotherPartUsesIt(t *testing.T) {
 		file, text  string
 		want        Verdict
 	}{
-		"declares it itself":        {``, `"left-pad": "1"`, "", "", ProbablyUnused},
-		"does not":                  {``, ``, "", "", Used},
-		"an app that has it apart":  {`, "next": "16"`, `"left-pad": "1"`, "", "", ProbablyUnused},
-		"an app that packs it":      {`, "next": "16", "a": "workspace:*"`, `"left-pad": "1"`, "", "", Unclear},
-		"an app that imports files": {`, "next": "16"`, `"left-pad": "1"`, "x.js", "import './packages/a/x'", Unclear},
-		"an app with an alias":      {`, "next": "16"`, `"left-pad": "1"`, "tsconfig.json", `{"compilerOptions": {"paths": {"a/*": ["../x/*"]}}}`, Unclear},
+		"declares it itself":          {``, `"left-pad": "1"`, "", "", ProbablyUnused},
+		"does not":                    {``, ``, "", "", Used},
+		"an app that has it apart":    {`, "next": "16"`, `"left-pad": "1"`, "", "", ProbablyUnused},
+		"an app that packs it":        {`, "next": "16", "a": "workspace:*"`, `"left-pad": "1"`, "", "", ProbablyUnused},
+		"an app that leaves some out": {`, "next": "16", "a": "workspace:*"`, `"left-pad": "1"`, "next.config.js", "module.exports = {serverExternalPackages: list}", Unclear},
+		"an app that imports files":   {`, "electron": "16"`, `"left-pad": "1"`, "x.js", "import './packages/a/x'", Unclear},
+		"an app with an alias":        {`, "electron": "16"`, `"left-pad": "1"`, "tsconfig.json", `{"compilerOptions": {"paths": {"a/*": ["../x/*"]}}}`, Unclear},
 	} {
 		files := map[string]string{
 			"package.json":            `{"name": "t", "private": true, "workspaces": ["packages/*"], "dependencies": {"left-pad": "1"` + c.root + `}}`,
@@ -286,8 +303,8 @@ func TestWordsInSettings(t *testing.T) {
 		dep, file, text string
 		want            Verdict
 	}{
-		"plugin of another tool": {"@bufbuild/protoc-gen-es", "buf.gen.yaml", "plugins:\n  - local: protoc-gen-es\n", Unclear},
-		"service":                {"redis", "docker-compose.yml", "services:\n  redis:\n    image: redis\n", Unclear},
+		"plugin of another tool": {"@bufbuild/protoc-gen-es", "buf.gen.yaml", "plugins:\n  - local: protoc-gen-es\n", Used},
+		"service":                {"redis", "docker-compose.yml", "services:\n  redis:\n    image: redis\n", ProbablyUnused},
 		"comment in JSON":        {"history", "tsconfig.json", "{// for the history\n}", Unused},
 		"comment in a script":    {"global", "Dockerfile", "FROM node\n# RUN npm i -g global\n", Unused},
 		"asked by a warning":     {"baseline-browser-mapping", "x.txt", "", Unclear},
@@ -338,7 +355,7 @@ func TestPeerOfItsOwnParts(t *testing.T) {
 
 func TestNeededByTheTool(t *testing.T) {
 	r := analyze(t, map[string]string{
-		"package.json":      `{"name": "t", "private": true, "dependencies": {"@react-router/node": "7", "isbot": "5", "nodemon": "3", "left-pad": "1", "@types/graph": "1"}, "devDependencies": {"@react-router/dev": "7", "webpack": "5", "ts-node": "1"}}`,
+		"package.json":      `{"name": "t", "private": true, "scripts": {"dev": "react-router dev"}, "dependencies": {"@react-router/node": "7", "isbot": "5", "nodemon": "3", "left-pad": "1", "@types/graph": "1"}, "devDependencies": {"@react-router/dev": "7", "webpack": "5", "ts-node": "1"}}`,
 		"webpack.config.ts": "export default {}",
 	})
 	for name, want := range map[string]Verdict{"@react-router/node": Used, "isbot": Used, "ts-node": Used, "nodemon": ProbablyUnused, "left-pad": Unused} {
@@ -411,5 +428,30 @@ func TestIdlePassesOn(t *testing.T) {
 	files["src/main.ts"] = "import './components/day'"
 	if u := analyze(t, files).Uses["dates"]; len(u.Idle) != 0 || u.Verdict != Used {
 		t.Errorf("idle: verdict %d (%s)", u.Verdict, u.Reason)
+	}
+}
+
+// "@/components/ui/graph" of one app is not the file of another one.
+func TestSameNameInAnotherPart(t *testing.T) {
+	r := analyzeAll(t, map[string]string{
+		"package.json":   `{"name": "t", "private": true, "workspaces": ["*"]}`,
+		"a/package.json": `{"name": "a", "private": true, "dependencies": {"chart": "1"}}`, "a/src/components/ui/graph.tsx": "import 'chart'", "a/src/main.tsx": "",
+		"b/package.json": `{"name": "b", "private": true, "dependencies": {"chart": "1"}}`, "b/src/components/ui/graph.tsx": "import 'chart'", "b/src/main.tsx": "import '@/components/ui/graph'",
+		"c/package.json": `{"name": "c", "private": true, "dependencies": {"chart": "1"}}`, "c/src/components/ui/graph.tsx": "import 'chart'", "c/src/main.tsx": "",
+		"d/package.json": `{"name": "d", "private": true}`, "d/src/main.tsx": "import '../../c/src/components/ui/graph'",
+		"e/package.json": `{"name": "e", "private": true}`, "e/src/main.tsx": "import '@/components/ui/graph'; import '@f/components/ui/graph'",
+		"e/tsconfig.json": `{"compilerOptions": {"paths": {"@/*": ["./src/*"], "@f/*": ["../f/src/*"]}}}`,
+		"f/package.json":  `{"name": "f", "private": true, "dependencies": {"chart": "1"}}`, "f/src/components/ui/graph.tsx": "import 'chart'", "f/src/main.tsx": "",
+	})
+	r2 := analyzeAll(t, map[string]string{
+		"package.json":            `{"name": "t", "private": true, "workspaces": ["examples/*"]}`,
+		"examples/a/package.json": `{"name": "a", "private": true, "dependencies": {"chart": "1"}}`, "examples/a/src/components/ui/graph.tsx": "import 'chart'; export const x = 1", "examples/a/src/main.tsx": "",
+		"examples/b/package.json": `{"name": "b", "private": true}`, "examples/b/src/main.tsx": "let slot = 'graph'",
+	})
+	r["examples/a"] = r2["examples/a"]
+	for dir, want := range map[string]bool{"a": true, "b": false, "c": false, "f": false, "examples/a": true} {
+		if u := r[dir].Uses["chart"]; len(u.Idle) > 0 != want {
+			t.Errorf("%s: idle %v", dir, u.Idle)
+		}
 	}
 }

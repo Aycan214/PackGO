@@ -286,3 +286,19 @@ func TestIgnore(t *testing.T) {
 		t.Errorf("only the entry for c is useless: %+v", res.Unused)
 	}
 }
+
+// A comment can't load a package. If that one has a command, the text may
+// tell people to type it.
+func TestOnlyCommentsNameIt(t *testing.T) {
+	w := &testnet.World{NPM: npm{"left-pad": {"1.0.0": {}}, "run-me": {"1.0.0": {Bin: []string{"run-me"}}}}}
+	res := check(t, w, map[string]string{
+		"package.json": `{"name": "app", "private": true, "dependencies": {"left-pad": "1.0.0"}, "devDependencies": {"run-me": "1.0.0"}}`,
+		"index.js":     "// left-pad was here\n",
+		"README.md":    "Use `npx run-me` to start.\n",
+	}, nil)
+	for _, want := range []string{"hygiene.unused medium likely | Unused package: left-pad", "hygiene.unused-dev low review | Unused development package: run-me"} {
+		if !has(res, want) {
+			t.Errorf("no %q in\n%s", want, all(res))
+		}
+	}
+}

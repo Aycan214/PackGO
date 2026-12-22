@@ -158,7 +158,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	var wg sync.WaitGroup
 	var err1, err2 error
 	wg.Go(func() {
-		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(in.Facts)})
+		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(in.Facts), Facts: known(in.Facts)})
 	})
 	wg.Go(func() {
 		if in.Go, err2 = usage.AnalyzeGo(ctx, p, tree); err2 == nil {
@@ -309,6 +309,16 @@ func bins(f *facts.Facts) func(*inventory.Package) ([]string, bool) {
 			return v.Bin, true
 		}
 		return nil, false
+	}
+}
+
+func known(f *facts.Facts) func(*inventory.Package) (usage.Known, bool) {
+	return func(pkg *inventory.Package) (usage.Known, bool) {
+		v := f.NPM[pkg.ID()]
+		if v == nil {
+			return usage.Known{}, false
+		}
+		return usage.Known{Types: v.Types, Stub: strings.HasPrefix(v.Name, "@types/") && strings.Contains(v.Deprecated, "stub types definition")}, true
 	}
 }
 

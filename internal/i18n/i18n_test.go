@@ -94,6 +94,10 @@ func uiTexts(t *testing.T) []string {
 						literal(n.Rhs[i])
 					}
 				}
+			case *ast.KeyValueExpr:
+				if key, ok := n.Key.(*ast.Ident); ok && key.Name == "Reason" {
+					literal(n.Value)
+				}
 			case *ast.ValueSpec:
 				for i, name := range n.Names {
 					if strings.HasPrefix(name.Name, "Why") && i < len(n.Values) {

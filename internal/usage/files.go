@@ -26,7 +26,7 @@ var (
 	// notShipped are folders whose code is copied or run somewhere else, so
 	// its imports say nothing about this project's dependencies.
 	notShipped = regexp.MustCompile(`(?i)(^|/)(templates?|boilerplates?|examples?|samples?|demos?|scaffolds?|skeletons?|blueprints|generators|playgrounds?|docs|public|static|assets|\.[a-z][^/]*)/`)
-	configFile = regexp.MustCompile(`(?i)(^|/)\.[a-z0-9_-]+rc(\.[a-z0-9]+)?$|\.(config|conf|workspace|setup)\.[a-z0-9.]+$|(^|/)(webpack|rollup|vite|vitest|jest|babel|karma|gulpfile|gruntfile|esbuild|tsup|postcss|tailwind|metro|craco|protractor|wdio|ecosystem|knexfile|commitlint|dangerfile|gatsby-[a-z]+|plopfile|sidebars|ember-cli-build|testem|stylelint|eslint|prettier)([._-][a-z0-9._-]+)?\.(js|cjs|mjs|ts|cts|mts|json|json5|jsonc|ya?ml|toml)$|(^|/)(next|nuxt|svelte|astro|angular|nx|turbo|lerna|project|nest-cli|tsconfig|jsconfig|app|vercel|netlify|firebase|capacitor|cypress|playwright|deno|biome|oxlint|serverless|template|cspell|typedoc|knip|release|mocha|ava|nyc|c8|wallaby|docusaurus|electron-builder|forge|expo|eas|components|api-extractor|codegen|sanity|server|quasar)([._-][a-z0-9._-]+)?\.(json|json5|jsonc|ya?ml|toml)$`)
+	configFile = regexp.MustCompile(`(?i)(^|/)\.[a-z0-9_-]+rc(\.[a-z0-9]+)?$|\.(config|conf|workspace|setup)\.[a-z0-9.]+$|(^|/)(webpack|rollup|vite|vitest|jest|babel|karma|gulpfile|gruntfile|esbuild|tsup|postcss|tailwind|metro|craco|protractor|wdio|ecosystem|knexfile|commitlint|dangerfile|gatsby-[a-z]+|plopfile|sidebars|ember-cli-build|testem|stylelint|eslint|prettier)([._-][a-z0-9._-]+)?\.(js|cjs|mjs|ts|cts|mts|json|json5|jsonc|ya?ml|toml)$|(^|/)(next|nuxt|svelte|astro|angular|nx|turbo|lerna|project|nest-cli|tsconfig|jsconfig|app|vercel|netlify|firebase|capacitor|cypress|playwright|deno|biome|oxlint|serverless|template|cspell|typedoc|knip|release|mocha|ava|nyc|c8|wallaby|docusaurus|electron-builder|forge|expo|eas|components|api-extractor|codegen|sanity|server|quasar|nodemon|verdaccio|buf\.gen)([._-][a-z0-9._-]+)?\.(json|json5|jsonc|ya?ml|toml)$|\.(prisma|gypi?)$`)
 	configDir  = regexp.MustCompile(`(?i)(^|/)(scripts?|tools?|tasks|build|gulp|grunt|webpack|\.storybook|\.config|config|configs|\.changeset|\.vscode|\.devcontainer)/`)
 	// vagueDir are folders that hold helpers in one project and code that runs
 	// in production in the next: config/passport.js of an Express server.
@@ -37,15 +37,17 @@ var (
 	// Files that list package names without using them.
 	listFile = regexp.MustCompile(`(?i)(^|/)(renovate|\.renovaterc|dependabot|\.ncurc|\.syncpackrc|cgmanifest|third[-_]party[^/]*|licen[cs]es?|notice|authors|contributors|changelog|history|allstar|\.packgo)[^/]*$`)
 	lockFile = regexp.MustCompile(`(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|go\.sum|go\.mod|go\.work(\.sum)?|composer\.(json|lock)|Gemfile(\.lock)?|poetry\.lock|Cargo\.(toml|lock)|deno\.lock|package\.json)$`)
-	textFile = regexp.MustCompile(`(?i)\.(json|json5|jsonc|webmanifest|ya?ml|toml|ini|cfg|env|xml|go|py|rb|php|java|kt|kts|cs|ex|exs|eex|heex|erb|twig|blade\.php|hbs|handlebars|ejs|pug|jade|njk|liquid|gradle|graphql|gql|prisma|coffee|ls|re|elm|swift|podspec|tf|bazel|bzl|nix|editorconfig|browserslistrc|properties)$|(^|/)\.?[A-Za-z0-9_-]+$`)
-	docFile  = regexp.MustCompile(`(?i)\.(md|markdown|txt|rst|adoc|org)$`)
+	textFile = regexp.MustCompile(`(?i)\.(json|json5|jsonc|webmanifest|ya?ml|toml|ini|cfg|env|xml|go|py|rb|php|java|kt|kts|cs|ex|exs|eex|heex|erb|twig|blade\.php|hbs|handlebars|ejs|pug|jade|njk|liquid|gradle|graphql|gql|prisma|coffee|ls|re|elm|swift|podspec|tf|bazel|bzl|nix|editorconfig|browserslistrc|properties)$|(^|/)\.env[\w.-]*$|(^|/)\.?[A-Za-z0-9_-]+$`)
+	// bundle is what a build made, with a checksum in its name.
+	bundle  = regexp.MustCompile(`[.-](?:[0-9a-f]{8}|[0-9a-f]{16}|[0-9a-f]{20}|[0-9a-f]{32})(\.chunk)?\.(js|mjs|css)$`)
+	docFile = regexp.MustCompile(`(?i)\.(md|markdown|txt|rst|adoc|org)$`)
 )
 
 // classify decides how a file is read, by its path alone.
 func classify(p string) fileKind {
 	ext := strings.ToLower(path.Ext(p))
 	switch {
-	case lockFile.MatchString(p), strings.HasSuffix(p, ".min.js"), strings.HasSuffix(p, ".min.css"), strings.HasSuffix(p, ".map"), ext == ".snap", ext == ".svg", ext == ".lock":
+	case lockFile.MatchString(p), strings.HasSuffix(p, ".min.js"), strings.HasSuffix(p, ".min.css"), strings.HasSuffix(p, ".map"), bundle.MatchString(p), ext == ".snap", ext == ".svg", ext == ".lock":
 		return kindSkip
 	case docFile.MatchString(p), listFile.MatchString(p) && !jsimports.Handles(p):
 		return kindDocs
@@ -72,6 +74,12 @@ func classify(p string) fileKind {
 		return kindData
 	}
 	return kindSkip
+}
+
+// settings reports whether a file holds the settings of a tool, and isn't
+// just some code in a folder for that.
+func settings(file string, kind fileKind) bool {
+	return kind == kindConfig && (configFile.MatchString(file) || !jsimports.Handles(file))
 }
 
 type word struct {

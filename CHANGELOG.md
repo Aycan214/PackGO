@@ -12,6 +12,11 @@ The first version.
   `node_modules`, or the versions that an install would bring today.
 - Unused packages with the reason, also those that only unused files or other
   unused packages need. When something could still load one, it says so.
+- For packages that no code imports, PackGO knows the tools that load them by
+  themselves, such as database drivers, test runners, bundlers and generators, and
+  looks for the setting that makes them do so. Without that setting it says so.
+- Follows which files are in use through routes, globs, aliases, pages of
+  frameworks and generated code, to find packages that only unused files need.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For
   Go, whether the vulnerable package is imported.

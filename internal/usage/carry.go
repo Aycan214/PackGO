@@ -19,7 +19,7 @@ type lockedNames struct {
 }
 
 // systemCommand are commands that packages offer and a computer has as well.
-var systemCommand = map[string]bool{"which": true, "node": true, "npm": true, "npx": true, "yarn": true, "pnpm": true, "tar": true, "git": true, "ps": true, "kill": true, "touch": true, "open": true}
+var systemCommand = map[string]bool{"which": true, "node": true, "npm": true, "npx": true, "yarn": true, "pnpm": true, "tar": true, "git": true, "ps": true, "kill": true, "gh": true, "touch": true, "open": true}
 
 type lockedShort struct{ tool, name string }
 

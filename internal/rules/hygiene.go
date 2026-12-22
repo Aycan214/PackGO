@@ -44,9 +44,9 @@ func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
 			f := r.declared(id, m, d)
 			f.Evidence = i18n.Tf("its name stands nowhere in the %d source file(s) that were read, only in package.json", res.Sources)
 			if u.Verdict == usage.ProbablyUnused {
-				f.Confidence = scanner.ConfidenceReview
-				if len(u.Docs) == 0 {
-					f.Confidence = scanner.ConfidenceLikely
+				f.Confidence = scanner.ConfidenceLikely
+				if len(u.Docs) > 0 && u.ByHand {
+					f.Confidence = scanner.ConfidenceReview
 				}
 				f.Evidence = i18n.Tf(u.Reason, u.Args...)
 				for _, p := range u.Docs {
