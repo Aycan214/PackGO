@@ -224,7 +224,7 @@ func partsOf(name, by string) []string {
 	return out
 }
 
-var vague = map[string]bool{"react": true, "core": true, "client": true, "plugin": true, "types": true, "node": true, "loader": true, "config": true, "server": true, "utils": true, "tools": true, "library": true}
+var vague = map[string]bool{"react": true, "core": true, "client": true, "plugin": true, "types": true, "node": true, "loader": true, "config": true, "server": true, "utils": true, "tools": true, "library": true, "helpers": true}
 
 // words are the signs of a habit for one package, nil if it isn't about it.
 func (h habit) words(name string) []string {
@@ -426,8 +426,9 @@ func (a *analysis) asked(m *inventory.Manifest, by, name string) bool {
 	if slices.ContainsFunc(habits, func(h habit) bool { return h.names.MatchString(name) && slices.Contains(h.with, by) }) {
 		return false // it is known what asks for it, and that isn't there
 	}
-	// NestJS and shared settings look for packages themselves.
-	if strings.HasPrefix(by, "@nestjs/") || strings.Contains(by, "config") || strings.Contains(by, "preset") || a.says(m, partsOf(name, by), configFile) != "" {
+	// NestJS and shared settings look for packages themselves. Jest only does
+	// for settings in TypeScript, and that would have been seen.
+	if strings.HasPrefix(by, "@nestjs/") || strings.Contains(by, "config") && by != "jest-config" || strings.Contains(by, "preset") || a.says(m, partsOf(name, by), configFile) != "" {
 		return true
 	}
 	// import … from "@mui/x-date-pickers/AdapterDayjs"

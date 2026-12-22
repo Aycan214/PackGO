@@ -228,13 +228,15 @@ func TestOptionalPeers(t *testing.T) {
 		of    string
 		want  Verdict
 	}{
-		"nobody asks":        {with(npm("", "nuqs@2.0.0 maybe:react-router-dom", "react-router-dom@6.0.0"), "src/a.js", "import 'nuqs/adapters/next'"), "react-router-dom", ProbablyUnused},
-		"an import asks":     {with(npm("", "nuqs@2.0.0 maybe:react-router-dom", "react-router-dom@6.0.0"), "src/a.js", "import 'nuqs/adapters/react-router/v6'"), "react-router-dom", Unclear},
-		"settings ask":       {with(npm("", "@docusaurus/core@3.10.0 maybe:@docusaurus/faster", "@docusaurus/faster@3.10.0"), "src/a.js", "import '@docusaurus/core'", "docusaurus.config.js", "module.exports = {future: {v4: {fasterByDefault: true}}}"), "@docusaurus/faster", Unclear},
-		"settings do not":    {with(npm("", "@docusaurus/core@3.10.0 maybe:@docusaurus/faster", "@docusaurus/faster@3.10.0"), "src/a.js", "import '@docusaurus/core'", "docusaurus.config.js", "module.exports = {}"), "@docusaurus/faster", ProbablyUnused},
-		"a framework looks":  {with(npm("", "@nestjs/apollo@13.0.0 maybe:@as-integrations/express5", "@as-integrations/express5@1.0.0"), "src/a.js", "import '@nestjs/apollo'"), "@as-integrations/express5", Unclear},
-		"it acts by itself":  {with(npm("", "ws@8.0.0 maybe:bufferutil", "bufferutil@4.0.0"), "src/a.js", "import 'ws'"), "bufferutil", Used},
-		"styles of a design": {with(npm("", "@mui/material@5.0.0 maybe:@emotion/styled", "@emotion/styled@11.0.0"), "src/a.js", "import '@mui/material'"), "@emotion/styled", Used},
+		"nobody asks":                     {with(npm("", "nuqs@2.0.0 maybe:react-router-dom", "react-router-dom@6.0.0"), "src/a.js", "import 'nuqs/adapters/next'"), "react-router-dom", ProbablyUnused},
+		"an import asks":                  {with(npm("", "nuqs@2.0.0 maybe:react-router-dom", "react-router-dom@6.0.0"), "src/a.js", "import 'nuqs/adapters/react-router/v6'"), "react-router-dom", Unclear},
+		"settings ask":                    {with(npm("", "@docusaurus/core@3.10.0 maybe:@docusaurus/faster", "@docusaurus/faster@3.10.0"), "src/a.js", "import '@docusaurus/core'", "docusaurus.config.js", "module.exports = {future: {v4: {fasterByDefault: true}}}"), "@docusaurus/faster", Unclear},
+		"settings do not":                 {with(npm("", "@docusaurus/core@3.10.0 maybe:@docusaurus/faster", "@docusaurus/faster@3.10.0"), "src/a.js", "import '@docusaurus/core'", "docusaurus.config.js", "module.exports = {}"), "@docusaurus/faster", ProbablyUnused},
+		"a framework looks":               {with(npm("", "@nestjs/apollo@13.0.0 maybe:@as-integrations/express5", "@as-integrations/express5@1.0.0"), "src/a.js", "import '@nestjs/apollo'"), "@as-integrations/express5", Unclear},
+		"settings that Jest itself reads": {with(npm(`"test": "jest"`, "jest@29.0.0 bin:jest", "jest-config@29.0.0 maybe:ts-node", "ts-node@10.0.0 bin:ts-node"), "src/a.test.js", "import {defaults} from 'jest-config'", "jest.config.js", ""), "ts-node", ProbablyUnused},
+		"a word that says nothing":        {with(npm("", "@swc/core@1.0.0 maybe:@swc/helpers", "@swc/helpers@0.5.0"), "src/a.js", "import '@swc/core'", "vite.config.js", "alias: {helpers: './src/helpers'}"), "@swc/helpers", ProbablyUnused},
+		"it acts by itself":               {with(npm("", "ws@8.0.0 maybe:bufferutil", "bufferutil@4.0.0"), "src/a.js", "import 'ws'"), "bufferutil", Used},
+		"styles of a design":              {with(npm("", "@mui/material@5.0.0 maybe:@emotion/styled", "@emotion/styled@11.0.0"), "src/a.js", "import '@mui/material'"), "@emotion/styled", Used},
 	} {
 		r := analyze(t, c.files)
 		if got := r.Uses[c.of].Verdict; got != c.want {
