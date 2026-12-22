@@ -250,7 +250,6 @@ func (p *planner) npmPackages(list []*problem) {
 
 // move is a declared package that has to change its version.
 type move struct {
-	root     *root
 	manifest *inventory.Manifest
 	dep      *inventory.Dependency
 	to       string
@@ -267,7 +266,7 @@ func (p *planner) upgrade(r *root, x *problem, to string) {
 		i := slices.IndexFunc(p.moves, func(m *move) bool { return m.manifest == d.Manifest && m.dep == d.Dep })
 		if i < 0 {
 			i = len(p.moves)
-			p.moves = append(p.moves, &move{root: r, manifest: d.Manifest, dep: d.Dep, to: to})
+			p.moves = append(p.moves, &move{manifest: d.Manifest, dep: d.Dep, to: to})
 		}
 		m := p.moves[i]
 		if compare(to, m.to) > 0 {
@@ -288,40 +287,20 @@ func family(name string) string {
 	return name
 }
 
-// upgrades turns the moves into steps: one for a package in several
-// manifests, and one for a family that has to stay on the same version.
+// upgrades turns the moves into steps. Packages that only accept each other in
+// their new versions share one.
 func (p *planner) upgrades() {
-	type group struct {
-		moves []*move
-		to    string
+	if len(p.moves) == 0 {
+		return
 	}
-	groups := map[string]*group{}
-	var order []string
-	for _, m := range p.moves {
-		k := m.root.pkg.Version + "\x00" + family(m.dep.Real)
-		if m.manifest.Lock != nil {
-			k += "\x00" + m.manifest.Lock.Path
+	units := p.units()
+	open := p.settle(units)
+	for _, group := range p.together(units) {
+		note := ""
+		if i := slices.IndexFunc(open, func(c clash) bool { return slices.Contains(group, c.by) || slices.Contains(group, c.with) }); i >= 0 {
+			note = open[i].text()
 		}
-		if groups[k] == nil {
-			groups[k] = &group{}
-			order = append(order, k)
-		}
-		g := groups[k]
-		g.moves = append(g.moves, m)
-		if g.to == "" || compare(m.to, g.to) > 0 {
-			g.to = m.to
-		}
-	}
-	for _, k := range order {
-		g := groups[k]
-		// Not every package of a scope has the same version numbers.
-		if slices.ContainsFunc(g.moves, func(m *move) bool { return !p.released(m.root.pkg.Name, g.to) }) {
-			for _, m := range g.moves {
-				p.upgradeStep([]*move{m}, m.to)
-			}
-			continue
-		}
-		p.upgradeStep(g.moves, g.to)
+		p.upgradeStep(group, note)
 	}
 }
 
@@ -330,48 +309,103 @@ func (p *planner) released(name, version string) bool {
 	return err == nil && slices.ContainsFunc(list, func(r registry.Release) bool { return r.Version == version })
 }
 
-func (p *planner) upgradeStep(moves []*move, to string) {
+func (p *planner) upgradeStep(units []*unit, note string) {
 	var names, commands []string
-	byManifest := map[*inventory.Manifest][]*inventory.Dependency{}
-	for _, m := range moves {
-		if !slices.Contains(names, m.dep.Name) {
-			names = append(names, m.dep.Name)
+	byManifest := map[*inventory.Manifest][]rules.Target{}
+	var first *member
+	var closes []*problem
+	jump, pulled := "", false
+	for _, u := range units {
+		if j := rules.Jump(inventory.NPM, u.have, u.to); jumpSize(j) > jumpSize(jump) {
+			jump = j
 		}
-		byManifest[m.manifest] = append(byManifest[m.manifest], m.dep)
+		wanted := false
+		for _, m := range u.members {
+			if !slices.Contains(names, m.dep.Name) {
+				names = append(names, m.dep.Name)
+			}
+			byManifest[m.manifest] = append(byManifest[m.manifest], rules.Target{Dep: m.dep, Version: u.to})
+			if len(m.closes) > 0 {
+				wanted = true
+				if first == nil {
+					first = m
+				}
+			}
+			for _, x := range m.closes {
+				if !slices.Contains(closes, x) {
+					closes = append(closes, x)
+				}
+			}
+		}
+		pulled = pulled || !wanted
+	}
+	if first == nil {
+		return
 	}
 	for _, m := range p.in.Project.Manifests {
 		if list := byManifest[m]; len(list) > 0 {
-			commands = append(commands, rules.Upgrades(m, list, to)...)
+			commands = append(commands, rules.Upgrades(m, list)...)
 		}
 	}
+	npm := rules.Manager(first.manifest) == "npm"
+	if npm && len(units) > 1 {
+		// npm compares the new versions with old ones deep in the lock file and
+		// refuses even what fits. So the first command skips that comparison and
+		// the last one makes it, with only the new versions left.
+		for i := range commands {
+			commands[i] += " --legacy-peer-deps"
+		}
+		commands = append(commands, rules.Relock(p.rootOf(first.manifest)))
+	}
 	slices.Sort(names)
-	from := moves[0].root.pkg.Version
-	s := scanner.Step{Action: "upgrade", Package: shorten(names), From: from, To: to, Jump: rules.Jump(inventory.NPM, from, to), Manifest: moves[0].manifest.Path, Command: strings.Join(commands, "\n")}
+	s := scanner.Step{Action: "upgrade", Package: shorten(names), Jump: jump, Manifest: first.manifest.Path, Command: strings.Join(commands, "\n")}
+	if len(units) == 1 {
+		s.From, s.To = units[0].have, units[0].to
+	}
 	if len(names) > 1 {
 		s.Packages = names
 	}
-	var own *problem // its own worst vulnerability is the best reason
-	for _, m := range moves {
-		for _, x := range m.closes {
-			if x.pkgs[0].Name == m.root.pkg.Name && (own == nil || x.f.Severity > own.f.Severity) {
-				own = x
+	var own *problem // its own worst problem is the best reason
+	for _, u := range units {
+		for _, m := range u.members {
+			for _, x := range m.closes {
+				if x.pkgs[0].Name == m.dep.Real && (own == nil || x.f.Severity > own.f.Severity) {
+					own = x
+				}
 			}
 		}
 	}
-	s.Why = i18n.T("it brings vulnerable packages along that the new version doesn't need")
-	if own != nil {
+	switch {
+	case own == nil:
+		s.Why = i18n.T("it brings vulnerable packages along that the new version doesn't need")
+	case own.f.RuleID == "upkeep.deprecated":
+		s.Why = i18n.T("the author gave this version up")
+	default:
 		s.Why = own.f.Evidence
 	}
-	for _, m := range moves {
-		for _, x := range m.closes {
-			if done := p.add(s, x.f); own != nil {
-				done.Why = s.Why // a better reason than that the version is deprecated
-			}
-			if x.f.Fix == nil {
-				x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
-			}
+	switch {
+	case note != "" && npm:
+		s.Note = i18n.Tf("npm will refuse this for now: %s", note)
+	case note != "":
+		s.Note = i18n.Tf("Not everything fits together yet: %s", note)
+	case len(units) > 1 && pulled:
+		s.Note = i18n.T("They accept each other only in these versions, so some move along although nothing is wrong with them.")
+	case len(units) > 1:
+		s.Note = i18n.T("They accept each other only in these versions, so they have to move in one go.")
+	}
+	for _, x := range closes {
+		p.add(s, x.f)
+		if x.f.Fix == nil {
+			x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
 		}
 	}
+}
+
+func (p *planner) rootOf(m *inventory.Manifest) *inventory.Manifest {
+	for m.Parent != nil {
+		m = m.Parent
+	}
+	return m
 }
 
 // options collects the versions a root can move to: the newest its declared
@@ -475,10 +509,8 @@ func (p *planner) refresh(list []*problem) {
 				fs = append(fs, x.f)
 			}
 		}
-		if f := p.behind; f != nil && slices.ContainsFunc(f.Packages, func(r scanner.PackageRef) bool {
-			return slices.ContainsFunc(p.byID[r.Ecosystem+" "+r.ID()], func(pkg *inventory.Package) bool { return pkg.Lock == l })
-		}) {
-			fs = append(fs, f)
+		if p.behind != nil && p.updates(l) {
+			fs = append(fs, p.behind)
 		}
 		if len(fs) == 0 {
 			continue
@@ -493,6 +525,27 @@ func (p *planner) refresh(list []*problem) {
 			}
 		}
 	}
+}
+
+// updates reports whether a lock file holds packages that lag behind, and the
+// declared ranges let all of them go to their newest version.
+func (p *planner) updates(l *inventory.Lockfile) bool {
+	found := false
+	for _, r := range p.behind.Packages {
+		latest, _ := p.in.Facts.Newest(inventory.NPM, r.Name)
+		for _, pkg := range p.byID[r.Ecosystem+" "+r.ID()] {
+			if pkg.Lock != l {
+				continue
+			}
+			found = true
+			for _, d := range p.in.Graph.Direct(pkg) {
+				if d.Dep.Group != inventory.Peer && !fits(latest, d.Dep.Range) {
+					return false
+				}
+			}
+		}
+	}
+	return found
 }
 
 // override forces versions where no release of the packages in between asks

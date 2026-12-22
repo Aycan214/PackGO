@@ -114,6 +114,9 @@ func mdPlan(b *strings.Builder, rep *scanner.Report) {
 		if s.Why != "" {
 			fmt.Fprintf(b, "<br>%s", mdText(s.Why))
 		}
+		if s.Note != "" {
+			fmt.Fprintf(b, "<br>%s", mdText(s.Note))
+		}
 		if s.Command != "" {
 			fmt.Fprintf(b, "<br>`%s`", strings.ReplaceAll(s.Command, "`", "'"))
 		}

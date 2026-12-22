@@ -464,6 +464,7 @@ const htmlTemplate = `<!DOCTYPE html>
       <li><span class="step-n {{.Class}}">{{.N}}</span>
         <div><span class="title">{{.Title}}</span> <span class="muted" style="font-size:13px">{{.Effect}}</span>
           {{if .Why}}<p class="step-why">{{.Why}}</p>{{end}}
+          {{if .Note}}<p class="step-why">{{.Note}}</p>{{end}}
           {{if .Command}}<div class="sql"><button type="button" class="fbtn copy" data-copy>{{t "Copy"}}</button><pre class="mono">{{.Command}}</pre></div>{{end}}</div></li>
       {{end}}
     </ol>

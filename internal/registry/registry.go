@@ -45,7 +45,9 @@ type NPMVersion struct {
 	Bin           []string `json:"bin,omitempty"`
 	Peers         []string `json:"peers,omitempty"`
 	OptionalPeers []string `json:"optional_peers,omitempty"`
-	Node          string   `json:"node,omitempty"` // engines.node
+	// PeerRanges are the versions it accepts of both.
+	PeerRanges map[string]string `json:"peer_ranges,omitempty"`
+	Node       string            `json:"node,omitempty"` // engines.node
 	// Deps are its dependencies with their ranges.
 	Deps    map[string]string `json:"deps,omitempty"`
 	License string            `json:"license,omitempty"`
@@ -108,7 +110,13 @@ func reduceNPM(data []byte) ([]byte, error) {
 	} else if json.Unmarshal(a.Bin, &one) == nil && one != "" {
 		v.Bin = []string{a.Name[strings.LastIndexByte(a.Name, '/')+1:]}
 	}
-	for p := range a.Peers {
+	for p, rng := range a.Peers {
+		if r, ok := rng.(string); ok {
+			if v.PeerRanges == nil {
+				v.PeerRanges = map[string]string{}
+			}
+			v.PeerRanges[p] = r
+		}
 		if a.PeersMeta[p].Optional {
 			v.OptionalPeers = append(v.OptionalPeers, p)
 		} else {
@@ -187,7 +195,7 @@ func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVers
 		ttl = fresh
 	}
 	var v NPMVersion
-	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Reduce: reduceNPM}, &v)
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Tag: "2", Reduce: reduceNPM}, &v)
 	if err != nil {
 		return nil, err
 	}

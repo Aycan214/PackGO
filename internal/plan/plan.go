@@ -343,10 +343,10 @@ func (p *planner) deprecated(f *scanner.Finding, pkgs []*inventory.Package) {
 	if v := p.in.Facts.Latest[f.Package.Name]; v != nil && eco == inventory.NPM {
 		alive = v.Deprecated == ""
 	}
-	if jump := rules.Jump(eco, f.Package.Version, latest); alive && jump != "" {
-		c := rules.Upgrade(at[0].Manifest, at[0].Dep, latest)
-		f.Fix = &scanner.Fix{Autofix: "review", Command: c}
-		p.add(scanner.Step{Action: "upgrade", Package: f.Package.Name, From: f.Package.Version, To: latest, Jump: jump, Manifest: at[0].Manifest.Path, Command: c, Why: i18n.T("the author gave this version up")}, f)
+	if alive && rules.Jump(eco, f.Package.Version, latest) != "" {
+		for _, pkg := range pkgs {
+			p.upgrade(&root{pkg: pkg}, &problem{f: f, pkgs: pkgs}, latest)
+		}
 		return
 	}
 	if strings.HasPrefix(f.Package.Name, "@types/") && strings.Contains(f.Evidence, "stub types") {

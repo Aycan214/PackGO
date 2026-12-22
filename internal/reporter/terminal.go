@@ -109,6 +109,9 @@ func renderPlan(w io.Writer, st theme.Styles, rep *scanner.Report, boxW int, all
 		if s.Why != "" {
 			lines = append(lines, st.Text.Render(s.Why))
 		}
+		if s.Note != "" {
+			lines = append(lines, st.Muted.Render(s.Note))
+		}
 		if s.Command != "" {
 			lines = append(lines, st.Success.Render(s.Command))
 		}

@@ -32,7 +32,7 @@ type Version struct {
 	Integrity  string // "" is one made from name and version
 	Repo       string // "github.com/owner/name"
 	Bin        []string
-	Peers      []string
+	Peers      map[string]string // name -> range
 	Deps       map[string]string
 	Provenance bool
 }
@@ -226,8 +226,8 @@ func (w *World) npm(name, version string, v Version) any {
 		a["bin"] = bins
 	}
 	peers := m{}
-	for _, p := range v.Peers {
-		peers[p] = "*"
+	for p, rng := range v.Peers {
+		peers[p] = rng
 	}
 	a["peerDependencies"] = peers
 	return a

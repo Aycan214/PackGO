@@ -223,3 +223,28 @@ func TestPlanKeepsFamiliesTogether(t *testing.T) {
 		t.Errorf("want one step:\n%s", steps(res))
 	}
 }
+
+// npm refuses packages that don't accept each other, so they move in one
+// command: tool 2 needs lint 9 or later, and the plugin for lint 8 needs its
+// own new version then.
+func TestPlanKeepsPeersTogether(t *testing.T) {
+	w := &testnet.World{NPM: npm{
+		"tool":  {"1.0.0": {Peers: map[string]string{"lint": "^8.0.0"}}, "2.0.0": {Peers: map[string]string{"lint": "^9.0.0 || ^10.0.0"}}},
+		"lint":  {"8.0.0": {}, "9.0.0": {}, "10.0.0": {}},
+		"plug":  {"3.0.0": {Peers: map[string]string{"lint": "^8.0.0"}}, "4.0.0": {Peers: map[string]string{"lint": "^8.0.0 || ^9.0.0"}}},
+		"alone": {"1.0.0": {}},
+	}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "tool", Severity: "HIGH", Summary: "Bad thing", Fixed: "2.0.0"}}}
+	pkg := `{"name": "app", "dependencies": {"tool": "^1.0.0"}, "devDependencies": {"lint": "^8.0.0", "plug": "^3.0.0", "alone": "^1.0.0"}}`
+	files := map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "tool@1.0.0", "lint@8.0.0", "plug@3.0.0", "alone@1.0.0"), "a.js": "import 'tool'; import 'lint'; import 'plug'; import 'alone'"}
+	res := check(t, w, files, func(o *Options) { o.Only = []string{"vuln"} })
+	if len(res.Report.Plan) != 1 || res.Report.Plan[0].Command != "npm install tool@^2.0.0 lint@^9.0.0 plug@^4.0.0 --legacy-peer-deps\nnpm install" || res.Report.Plan[0].Note == "" {
+		t.Errorf("want one step with all three:\n%s", steps(res))
+	}
+
+	// Nothing fits: the step says so instead of failing later.
+	w.NPM["plug"] = map[string]testnet.Version{"3.0.0": {Peers: map[string]string{"lint": "^8.0.0"}}}
+	res = check(t, w, files, func(o *Options) { o.Only = []string{"vuln"} })
+	if len(res.Report.Plan) != 1 || !strings.Contains(res.Report.Plan[0].Note, "plug@3.0.0 works only with lint ^8.0.0") {
+		t.Errorf("want a warning:\n%s%+v", steps(res), res.Report.Plan)
+	}
+}

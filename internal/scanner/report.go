@@ -89,6 +89,8 @@ type Step struct {
 	// Removes counts the packages that disappear with it.
 	Removes int    `json:"removes,omitempty"`
 	Why     string `json:"why"`
+	// Note is what to know before running the command.
+	Note string `json:"note,omitempty"`
 }
 
 // Package is one line of the package list.

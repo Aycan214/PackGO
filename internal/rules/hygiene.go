@@ -290,16 +290,27 @@ func Upgrade(m *inventory.Manifest, d *inventory.Dependency, version string) str
 	return Add(m, d.Name, version)
 }
 
-// Upgrades are the commands that move several packages of a manifest at once.
-func Upgrades(m *inventory.Manifest, list []*inventory.Dependency, version string) []string {
+// Target is a declared package and the version it should move to.
+type Target struct {
+	Dep     *inventory.Dependency
+	Version string
+}
+
+// Upgrades are the commands that move packages of a manifest at once.
+func Upgrades(m *inventory.Manifest, list []Target) []string {
 	var prod, dev []string
-	for _, d := range list {
-		s := spec(m, d.Name, version)
-		if d.Group == inventory.Dev {
+	for _, t := range list {
+		s := spec(m, t.Dep.Name, t.Version)
+		if t.Dep.Group == inventory.Dev {
 			dev = append(dev, s)
 		} else {
 			prod = append(prod, s)
 		}
+	}
+	if len(prod) > 0 && len(dev) > 0 && Manager(m) == "npm" {
+		// npm leaves declared packages in their list, and refuses two commands
+		// for packages that need each other.
+		return []string{Add(m, strings.Join(append(prod, dev...), " "), "")}
 	}
 	var out []string
 	if len(prod) > 0 {
