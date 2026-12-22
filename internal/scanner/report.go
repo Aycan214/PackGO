@@ -283,8 +283,8 @@ type GateResult struct {
 }
 
 // EvaluateGate decides whether the run passes --fail-on. It fails closed: an
-// interrupted run or a failed check never passes, because missing results are
-// not proof that a project is safe. With failUnfixed off, findings that nobody
+// interrupted run, an unreadable file or a check that could not run never
+// passes, because missing results are not proof that a project is safe. With failUnfixed off, findings that nobody
 // can fix yet don't count.
 func EvaluateGate(r *Report, enabled bool, threshold Severity, failUnfixed bool) GateResult {
 	g := GateResult{Enabled: enabled, Threshold: threshold, Passed: true}
@@ -311,6 +311,12 @@ func EvaluateGate(r *Report, enabled bool, threshold Severity, failUnfixed bool)
 	case len(r.FailedChecks()) > 0:
 		g.Passed = false
 		g.Reason = i18n.Tf("%d check(s) failed to run; results are incomplete", len(r.FailedChecks()))
+	case len(r.Coverage.Unreadable) > 0:
+		g.Passed = false
+		g.Reason = i18n.Tf("%d file(s) could not be read; results are incomplete", len(r.Coverage.Unreadable))
+	case len(r.Unavailable()) > 0:
+		g.Passed = false
+		g.Reason = i18n.Tf("%d check(s) could not run; use --skip for those you want to do without", len(r.Unavailable()))
 	case g.Blocking > 0:
 		g.Passed = false
 		g.Reason = i18n.Tf("%d finding(s) at or above %s", g.Blocking, i18n.T(threshold.String()))

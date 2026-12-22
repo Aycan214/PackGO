@@ -127,6 +127,30 @@ func (g *Graph) Roots(pkg *inventory.Package) []*inventory.Package {
 	return out
 }
 
+// Chain is the shortest way from a declared package to another one.
+func (g *Graph) Chain(from, to *inventory.Package) []*inventory.Package {
+	next := map[*inventory.Package]*inventory.Package{to: nil}
+	queue := []*inventory.Package{to}
+	for len(queue) > 0 {
+		p := queue[0]
+		queue = queue[1:]
+		if p == from {
+			var out []*inventory.Package
+			for ; p != nil; p = next[p] {
+				out = append(out, p)
+			}
+			return out
+		}
+		for _, up := range g.parents[p] {
+			if _, seen := next[up.Package]; !seen {
+				next[up.Package] = p
+				queue = append(queue, up.Package)
+			}
+		}
+	}
+	return nil
+}
+
 // Brings returns the packages that would leave with these packages: what they
 // bring along and nothing else needs. The packages themselves are included
 // unless something else depends on them.
