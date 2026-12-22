@@ -88,8 +88,8 @@ func (r *run) packages() []*inventory.Package {
 		}
 		k := facts0{pkg.Ecosystem, pkg.Name, pkg.Version}
 		if i, ok := seen[k]; ok {
-			// The copy that matters more stands for all: declared before
-			// brought along, production before development.
+			// The copy that matters more stands for all: production before
+			// development, known before worked out, declared before brought along.
 			if r.better(pkg, out[i]) {
 				out[i] = pkg
 			}
@@ -114,6 +114,9 @@ func (r *run) better(a, b *inventory.Package) bool {
 	score := func(p *inventory.Package) int {
 		n := 0
 		if r.scope(p) != development {
+			n += 4
+		}
+		if !r.guessed(p) {
 			n += 2
 		}
 		if r.Graph.IsDirect(p) {
