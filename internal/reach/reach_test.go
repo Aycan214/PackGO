@@ -89,3 +89,69 @@ func TestMissingSourceIsNotSafe(t *testing.T) {
 		t.Errorf("%+v, missing %q", a, g.Missing())
 	}
 }
+
+// The go command doesn't download what only other systems need. The go.mod of
+// such a module tells whether it can have to do with the vulnerable one.
+func TestMissingSourceThatDoesNotMatter(t *testing.T) {
+	app := map[string]string{"main.go": "package main\n\nimport \"example.com/mid\"\n\nfunc main() { mid.Run() }\n"}
+	for name, c := range map[string]struct {
+		mod  string
+		more map[string]string
+		want Level
+	}{
+		"needs nothing":              {"module example.com/mid\n\ngo 1.20\n", nil, NotImported},
+		"needs it":                   {"module example.com/mid\n\ngo 1.20\n\nrequire example.com/weak v0.9.0 // indirect\n", nil, Unknown},
+		"old and names others":       {"module example.com/mid\n\nrequire example.com/deep v1.0.0\n", nil, Unknown},
+		"old and the others need it": {"module example.com/mid\n\nrequire example.com/deep v1.0.0\n", map[string]string{"cache/download/example.com/deep/@v/v1.0.0.mod": "module example.com/deep\n\ngo 1.20\n\nrequire example.com/weak v1.0.0\n"}, Unknown},
+		"old and the others don't":   {"module example.com/mid\n\nrequire example.com/deep v1.0.0\n", map[string]string{"cache/download/example.com/deep/@v/v1.0.0.mod": "module example.com/deep\n\ngo 1.20\n"}, NotImported},
+	} {
+		files := map[string]string{"example.com/weak@v1.0.0/weak.go": cache["example.com/weak@v1.0.0/weak.go"], "cache/download/example.com/mid/@v/v1.0.0.mod": c.mod}
+		for k, v := range c.more {
+			files[k] = v
+		}
+		g := graph(t, files, app)
+		for range 2 {
+			if a := g.Ask("example.com/weak", []advisory.GoImport{{Path: "example.com/weak", Symbols: []string{"Bad"}}}); a.Level != c.want || (len(g.Missing()) > 0) != (c.want == Unknown) {
+				t.Errorf("%s: %+v, missing %q", name, a, g.Missing())
+			}
+		}
+	}
+}
+
+// When not even the go.mod is on this computer, the caller may fetch it.
+func TestFetchedGoMod(t *testing.T) {
+	g := graph(t, map[string]string{"example.com/weak@v1.0.0/weak.go": cache["example.com/weak@v1.0.0/weak.go"]}, map[string]string{"main.go": "package main\n\nimport \"example.com/mid\"\n\nfunc main() { mid.Run() }\n"})
+	want := g.Wanted()
+	if len(want) != 1 || want[0].Path != "example.com/mid" || want[0].Version != "v1.0.0" {
+		t.Fatalf("wanted: %v", want)
+	}
+	g.Fetched[want[0]] = []byte("module example.com/mid\n\ngo 1.20\n")
+	if a := g.Ask("example.com/weak", []advisory.GoImport{{Path: "example.com/weak", Symbols: []string{"Bad"}}}); a.Level != NotImported || len(g.Wanted()) != 0 {
+		t.Errorf("%+v", a)
+	}
+}
+
+// Generators and lists of tools are part of no build.
+func TestFilesOfNoBuild(t *testing.T) {
+	files := map[string]string{"example.com/mid@v1.0.0/mid.go": "package mid\n\nfunc Run() {}\n"}
+	for name, line := range map[string]string{"a": "//go:build tools", "b": "// +build ignore", "c": "// +build none", "d": "//go:build ignore && linux"} {
+		files["example.com/mid@v1.0.0/"+name+".go"] = line + "\n\npackage mid\n\nimport _ \"example.com/gone/" + name + "\"\n"
+	}
+	g := graph(t, files, map[string]string{"main.go": "package main\n\nimport \"example.com/mid\"\n\nfunc main() { mid.Run() }\n"})
+	if len(g.missing) != 0 {
+		t.Errorf("missing: %v", g.missing)
+	}
+}
+
+// The files of all platforms together can import each other in a circle,
+// which no single build does. That once kept PackGO busy for ever.
+func TestCircleOfPlatforms(t *testing.T) {
+	g := graph(t, map[string]string{
+		"example.com/mid@v1.0.0/mid.go":        "package mid\n\nimport \"example.com/mid/a\"\n\nfunc Run() { a.Run() }\n",
+		"example.com/mid@v1.0.0/a/a_linux.go":  "package a\n\nimport \"example.com/mid/b\"\n\nfunc Run() { b.Run() }\n",
+		"example.com/mid@v1.0.0/b/b_darwin.go": "package b\n\nimport \"example.com/mid/a\"\n\nfunc Run() { a.Run() }\n",
+	}, map[string]string{"main.go": "package main\n\nimport \"example.com/mid\"\n\nfunc main() { mid.Run() }\n"})
+	if n := g.Packages(); n != 3 {
+		t.Errorf("%d packages, want 3", n)
+	}
+}

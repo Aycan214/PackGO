@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/mod/module"
+
 	"github.com/Aycan214/packgo/internal/deps"
 	"github.com/Aycan214/packgo/internal/facts"
 	"github.com/Aycan214/packgo/internal/httpx"
@@ -327,6 +329,20 @@ func goDetails(ctx context.Context, in *rules.Input, tree *project.Tree, offline
 			return err
 		}
 		in.Reach[m] = g
+		// Without it the answer is only less precise, so errors don't matter.
+		var mu sync.Mutex
+		wants := slices.DeleteFunc(g.Wanted(), func(v module.Version) bool {
+			d := m.Find(v.Path)
+			return d == nil || d.Package == nil || in.Facts.Private[d.Package] != ""
+		})
+		_ = httpx.Each(ctx, len(wants), func(i int) error {
+			if data, err := in.Facts.Client.GoMod(ctx, wants[i]); err == nil {
+				mu.Lock()
+				defer mu.Unlock()
+				g.Fetched[wants[i]] = data
+			}
+			return nil
+		})
 	}
 	return ctx.Err()
 }

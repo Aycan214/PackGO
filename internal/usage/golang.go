@@ -156,31 +156,45 @@ func moduleOf(spec string, uses map[string]*Use) *Use {
 }
 
 // Buildable evaluates the //go:build line the way go mod tidy does: every tag
-// may be set or not, except "ignore", which never is.
-func Buildable(src []byte) bool {
+// may be set or not, except "ignore", which never is. never names further
+// tags that no build sets.
+func Buildable(src []byte, never ...string) bool {
+	never = append(never, "ignore")
+	old := true
 	for line := range strings.Lines(string(src)) {
 		text := strings.TrimSpace(line)
 		if constraint.IsGoBuild(text) {
 			x, err := constraint.Parse(text)
-			return err != nil || possible(x, true)
+			return err != nil || possible(x, true, never)
+		}
+		if constraint.IsPlusBuild(text) { // the form before Go 1.17
+			if x, err := constraint.Parse(text); err == nil && !possible(x, true, never) {
+				old = false
+			}
 		}
 		if strings.HasPrefix(text, "package ") {
 			break
 		}
 	}
-	return true
+	return old
 }
 
-func possible(x constraint.Expr, want bool) bool {
+func possible(x constraint.Expr, want bool, never []string) bool {
 	switch x := x.(type) {
 	case *constraint.TagExpr:
-		return x.Tag != "ignore" && want
+		return !want || !slices.Contains(never, x.Tag)
 	case *constraint.NotExpr:
-		return !possible(x.X, !want)
+		return possible(x.X, !want, never)
 	case *constraint.AndExpr:
-		return possible(x.X, want) && possible(x.Y, want)
+		if !want {
+			return possible(x.X, false, never) || possible(x.Y, false, never)
+		}
+		return possible(x.X, true, never) && possible(x.Y, true, never)
 	case *constraint.OrExpr:
-		return possible(x.X, want) || possible(x.Y, want)
+		if !want {
+			return possible(x.X, false, never) && possible(x.Y, false, never)
+		}
+		return possible(x.X, true, never) || possible(x.Y, true, never)
 	}
 	return true
 }

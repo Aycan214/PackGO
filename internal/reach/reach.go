@@ -25,7 +25,9 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
+	gosemver "golang.org/x/mod/semver"
 
 	"github.com/Aycan214/packgo/internal/advisory"
 	"github.com/Aycan214/packgo/internal/gomod"
@@ -75,10 +77,24 @@ type Graph struct {
 	code    map[string]*pkg // by import path
 	tests   map[string]*pkg
 	missing map[string]bool // modules without source code
+	wanted  map[string]bool // those that kept Ask from an answer
+	needs   map[module.Version]*needs
+	// Fetched are go.mod files that the module cache doesn't have.
+	Fetched map[module.Version][]byte
+}
+
+// needs is what the go.mod of a module says.
+type needs struct {
+	modules []module.Version
+	// complete: it names every module that its packages import, directly or
+	// not. The go command writes it so since Go 1.17.
+	complete bool
+	unknown  bool // it could not be read
 }
 
 type mod struct {
-	path, dir string // dir is "" if there is no source code
+	path, dir string         // dir is "" if there is no source code
+	real      module.Version // what a replace directive makes of it
 }
 
 type pkg struct {
@@ -88,10 +104,11 @@ type pkg struct {
 	known   bool
 }
 
-// Missing lists the modules whose source code isn't on this computer.
+// Missing lists the modules whose source code isn't on this computer and
+// left a question open.
 func (g *Graph) Missing() []string {
 	var out []string
-	for m := range g.missing {
+	for m := range g.wanted {
 		out = append(out, m)
 	}
 	slices.Sort(out)
@@ -136,11 +153,11 @@ var Root = sync.OnceValue(func() string {
 
 // Build collects the packages of one module's build.
 func Build(ctx context.Context, root string, m *inventory.Manifest, u *usage.GoResult) (*Graph, error) {
-	g := &Graph{root: root, m: m, usage: u, goroot: Root(), missing: map[string]bool{}}
+	g := &Graph{root: root, m: m, usage: u, goroot: Root(), missing: map[string]bool{}, wanted: map[string]bool{}, needs: map[module.Version]*needs{}, Fetched: map[module.Version][]byte{}}
 	cache := CacheDir()
 	base := filepath.Join(root, filepath.FromSlash(m.Dir))
 	for _, d := range m.Deps {
-		dir, name, version := "", d.Name, d.Range
+		dir, name, version, real := "", d.Name, d.Range, module.Version{}
 		switch r := gomod.ReplaceFor(m.Go, d.Name, d.Range); {
 		case m.Go.Vendored:
 			dir = filepath.Join(base, "vendor", filepath.FromSlash(d.Name))
@@ -157,6 +174,7 @@ func Build(ctx context.Context, root string, m *inventory.Manifest, u *usage.GoR
 			v, err2 := module.EscapeVersion(version)
 			if err1 == nil && err2 == nil && cache != "" {
 				dir = filepath.Join(cache, filepath.FromSlash(p)+"@"+v)
+				real = module.Version{Path: name, Version: version}
 			}
 		}
 		if dir != "" {
@@ -168,7 +186,7 @@ func Build(ctx context.Context, root string, m *inventory.Manifest, u *usage.GoR
 			// Vendoring leaves out what the build doesn't need.
 			dir = filepath.Join(base, "vendor", "\x00")
 		}
-		g.mods = append(g.mods, mod{d.Name, dir})
+		g.mods = append(g.mods, mod{d.Name, dir, real})
 	}
 	slices.SortFunc(g.mods, func(a, b mod) int { return len(b.path) - len(a.path) })
 
@@ -198,7 +216,7 @@ func (g *Graph) walk(ctx context.Context, start []string, shared map[string]*pkg
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var todo []*pkg
+		var todo, fresh []*pkg
 		var next []string
 		for _, spec := range level {
 			if spec == "C" || spec == "unsafe" || seen[spec] != nil {
@@ -211,6 +229,7 @@ func (g *Graph) walk(ctx context.Context, start []string, shared map[string]*pkg
 				todo = append(todo, p)
 			}
 			seen[spec] = p
+			fresh = append(fresh, p)
 		}
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, min(runtime.NumCPU(), 8))
@@ -219,13 +238,13 @@ func (g *Graph) walk(ctx context.Context, start []string, shared map[string]*pkg
 			wg.Go(func() { g.read(p); <-slots })
 		}
 		wg.Wait()
-		for _, spec := range level {
-			if p := seen[spec]; p != nil {
-				if !p.known && !std(spec) {
-					g.missing[g.moduleOf(spec)] = true
-				}
-				next = append(next, p.imports...)
+		// Only the new ones: with the files of every platform together,
+		// packages can import each other in a circle.
+		for _, p := range fresh {
+			if !p.known && !std(p.path) {
+				g.missing[g.moduleOf(p.path)] = true
 			}
+			next = append(next, p.imports...)
 		}
 		slices.Sort(next)
 		level = slices.Compact(next)
@@ -285,7 +304,7 @@ func (g *Graph) read(p *pkg) {
 			}
 			file := filepath.Join(dir, name)
 			src, err := os.ReadFile(file)
-			if err != nil || !usage.Buildable(src) {
+			if err != nil || !usage.Buildable(src, "tools", "none") {
 				continue
 			}
 			f, err := parser.ParseFile(token.NewFileSet(), file, src, parser.ImportsOnly|parser.SkipObjectResolution)
@@ -316,7 +335,7 @@ func (g *Graph) Ask(modulePath string, imports []advisory.GoImport) Answer {
 	}
 	best := Answer{Level: NotImported}
 	for _, i := range imports {
-		a := g.ask(i)
+		a := g.ask(modulePath, i)
 		if Closer(a, best) {
 			best = a
 		}
@@ -336,22 +355,101 @@ func (g *Graph) anyPackage(modulePath string) Answer {
 			}
 		}
 	}
-	return g.absent()
+	return g.absent(modulePath)
 }
 
 // absent is the answer for a package nobody imports, as far as PackGO sees.
-func (g *Graph) absent() Answer {
-	if len(g.missing) > 0 || g.goroot == "" {
+func (g *Graph) absent(modulePath string) Answer {
+	if g.unread(modulePath) {
 		return Answer{Level: Unknown}
 	}
 	return Answer{Level: NotImported}
 }
 
-func (g *Graph) ask(i advisory.GoImport) Answer {
+// unread reports whether source code is missing that could use a module. The
+// go command only downloads what a build on this computer needs, so a module
+// for another system is often missing. Its go.mod is there nevertheless, and
+// says whether it has anything to do with the module in question.
+func (g *Graph) unread(modulePath string) bool {
+	if g.goroot == "" {
+		return true
+	}
+	unread := false
+	for path := range g.missing {
+		i := slices.IndexFunc(g.mods, func(m mod) bool { return m.path == path })
+		if modulePath == "stdlib" || path == modulePath || i < 0 || g.leadsTo(g.mods[i].real, modulePath, map[module.Version]bool{}) {
+			g.wanted[path], unread = true, true
+		}
+	}
+	return unread
+}
+
+// leadsTo reports whether the packages of a module could import modulePath.
+func (g *Graph) leadsTo(v module.Version, modulePath string, seen map[module.Version]bool) bool {
+	if seen[v] {
+		return false
+	}
+	seen[v] = true
+	n := g.needs[v]
+	if n == nil {
+		n = &needs{}
+		g.needs[v] = n
+		data, err := g.goMod(v)
+		if err == nil {
+			var f *modfile.File
+			if f, err = modfile.ParseLax("go.mod", data, nil); err == nil {
+				for _, r := range f.Require {
+					n.modules = append(n.modules, r.Mod)
+				}
+				n.complete = f.Go != nil && gosemver.Compare("v"+f.Go.Version, "v1.17") >= 0
+			}
+		}
+		n.unknown = err != nil
+	}
+	if n.unknown {
+		return true
+	}
+	if slices.ContainsFunc(n.modules, func(m module.Version) bool { return m.Path == modulePath }) {
+		return true
+	}
+	return !n.complete && slices.ContainsFunc(n.modules, func(m module.Version) bool { return g.leadsTo(m, modulePath, seen) })
+}
+
+// goMod reads the go.mod of a module from the module cache or from Fetched.
+func (g *Graph) goMod(m module.Version) ([]byte, error) {
+	if data := g.Fetched[m]; data != nil {
+		return data, nil
+	}
+	p, err := module.EscapePath(m.Path)
+	if err != nil {
+		return nil, err
+	}
+	v, err := module.EscapeVersion(m.Version)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(CacheDir(), "cache", "download", filepath.FromSlash(p), "@v", v+".mod"))
+}
+
+// Wanted lists the modules without source code whose go.mod isn't on this
+// computer either. Fetched can take it.
+func (g *Graph) Wanted() []module.Version {
+	var out []module.Version
+	for _, m := range g.mods {
+		if g.missing[m.path] && m.real.Path == m.path {
+			if _, err := g.goMod(m.real); err != nil {
+				out = append(out, m.real)
+			}
+		}
+	}
+	return out
+}
+
+func (g *Graph) ask(modulePath string, i advisory.GoImport) Answer {
 	set, tests := g.code, false
 	if set[i.Path] == nil {
 		if set, tests = g.tests, true; set[i.Path] == nil {
-			return g.absent()
+			return g.absent(modulePath)
 		}
 	}
 	if len(i.Symbols) == 0 || slices.Contains(i.Symbols, "init") {
@@ -397,7 +495,7 @@ func (g *Graph) ask(i advisory.GoImport) Answer {
 			}
 		}
 	}
-	if len(g.missing) > 0 || g.goroot == "" {
+	if g.unread(modulePath) {
 		return Answer{Level: Unknown}
 	}
 	return Answer{Level: NotNamed, TestsOnly: tests, Via: g.importer(set, i.Path)}

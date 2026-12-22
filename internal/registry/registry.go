@@ -555,6 +555,19 @@ func (c *Client) GoModule(ctx context.Context, path string) (*GoModule, error) {
 	return out, nil
 }
 
+// GoMod fetches the go.mod of a version, which never changes.
+func (c *Client) GoMod(ctx context.Context, m module.Version) ([]byte, error) {
+	p, err := module.EscapePath(m.Path)
+	if err != nil {
+		return nil, httpx.ErrNotFound
+	}
+	v, err := module.EscapeVersion(m.Version)
+	if err != nil {
+		return nil, httpx.ErrNotFound
+	}
+	return c.H.Do(ctx, httpx.Request{URL: proxy + p + "/@v/" + v + ".mod", TTL: 365 * day, Max: 4 << 20})
+}
+
 // GoNextMajor finds the newest major version of a module, which has a path of
 // its own. It returns "" if there is no newer one.
 func (c *Client) GoNextMajor(ctx context.Context, path string) (newPath, version string, err error) {
