@@ -87,6 +87,10 @@ func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
 		f.Title = i18n.Tf("PackGO can't tell whether %d package(s) are used", len(unclear))
 		f.Description = i18n.T("The code doesn't import these packages, but something hints at a use that PackGO can't follow, for example a tool that loads them by itself.")
 		f.Remediation = i18n.T("Look at them once. Those you need can go under keep in .packgo.yml.")
+		if g := res.Gone; g != nil && !g.Maybe {
+			f.Description = i18n.Tf("Source code of the project is missing in this folder: %s. The missing part may use these packages.", i18n.Tf(g.Reason, g.Args...))
+			f.Remediation = i18n.Tf("Get the whole project first (%s), then run PackGO again.", i18n.T(g.Fix))
+		}
 		f.Confidence = scanner.ConfidenceReview
 		short := slices.Clone(f.Packages)
 		for i := range short {
@@ -148,6 +152,9 @@ func (r *run) misplaced(m *inventory.Manifest, res *usage.Result, d *inventory.D
 	case d.Group == inventory.Prod && len(u.Tests) > 0 && len(u.Code)+len(u.Types)+len(u.Other)+len(u.Mentions) == 0:
 		f := r.declared("hygiene.only-in-tests", m, d)
 		f.Confidence = scanner.ConfidenceLikely
+		if res.Gone != nil {
+			f.Confidence = scanner.ConfidenceReview
+		}
 		f.Evidence = i18n.Tf("only imported in %s", scanner.Place(u.Tests[0]).String())
 		if len(u.Tests) > 1 {
 			f.Evidence = i18n.Tf("only imported in %s and other tests or settings", scanner.Place(u.Tests[0]).String())
@@ -179,9 +186,13 @@ func (r *run) goUsage(m *inventory.Manifest, g *usage.GoResult) {
 		}
 		ref := *r.declared("lockfile.untidy", m, d).Package
 		switch {
-		case u.Verdict == usage.Unused:
+		case u.Verdict == usage.Unused || u.Verdict == usage.ProbablyUnused:
 			f := r.declared("hygiene.unused", m, d)
 			f.Evidence = i18n.Tf("none of the %d Go files imports it; go mod tidy removes it, or marks it as indirect if another module needs it", g.Sources)
+			if u.Verdict == usage.ProbablyUnused {
+				f.Confidence = scanner.ConfidenceReview
+				f.Evidence = i18n.Tf("none of the %d Go files imports it, but %s", g.Sources, i18n.Tf(u.Reason, u.Args...))
+			}
 			f.Fix = fixCommand(false, "go mod tidy")
 			r.add(f)
 		case d.Group == inventory.Indirect && len(u.Code)+len(u.Tests) > 0:

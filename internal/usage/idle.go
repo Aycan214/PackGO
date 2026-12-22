@@ -48,7 +48,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 	}
 	var open []candidate
 	for _, r := range a.results {
-		if r.Computed != nil || r.Manifest.NPM.PublishesCode || slices.ContainsFunc(finders, func(n string) bool { return a.declares(r.Manifest, n) }) {
+		if r.Computed != nil || r.Gone != nil || r.Manifest.NPM.PublishesCode || slices.ContainsFunc(finders, func(n string) bool { return a.declares(r.Manifest, n) }) {
 			continue
 		}
 		for _, u := range r.Uses {

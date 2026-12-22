@@ -100,6 +100,8 @@ type Result struct {
 	// Bundler is the tool that packs the code, which makes the difference
 	// between dependencies and devDependencies unimportant.
 	Bundler string
+	// Gone is set if source code of the project is missing in the folder.
+	Gone *Gone
 }
 
 // Options adds what the registry knows and the lock file may not.
@@ -244,7 +246,9 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	for _, r := range a.results {
 		a.sources += r.Sources
 	}
-	for _, r := range a.results {
+	gone := findGone(p, t)
+	for m, r := range a.results {
+		r.Gone = goneFor(m, gone)
 		a.decide(r)
 	}
 	if err := a.echoes(ctx); err != nil {
@@ -868,6 +872,12 @@ func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 			set(ProbablyUnused, "%s loads a module by a computed name, which PackGO can't follow", r.Computed.File)
 		default:
 			u.Verdict = Unused
+		}
+		if g := r.Gone; g != nil && (u.Verdict == Unused || u.Verdict == ProbablyUnused && !g.Maybe) {
+			u.Verdict, u.Reason, u.Args = ProbablyUnused, g.Reason, g.Args
+			if !g.Maybe {
+				u.Verdict = Unclear
+			}
 		}
 	}
 }

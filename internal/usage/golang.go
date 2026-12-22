@@ -100,7 +100,9 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 			}
 		}
 	}
+	gone := findGone(p, t)
 	for m, r := range out {
+		r.Gone = goneFor(m, gone)
 		for _, tool := range m.Go.Tools {
 			if u := moduleOf(tool, r.Uses); u != nil {
 				u.other(Place{File: m.Path, Line: u.Dep.Line}, "tool")
@@ -110,6 +112,9 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 			// A go.mod without Go files holds something else, such as Hugo themes.
 			if r.Sources > 0 && u.Dep.Group == inventory.Prod && len(u.Code)+len(u.Tests)+len(u.Other) == 0 {
 				u.Verdict = Unused
+				if g := r.Gone; g != nil {
+					u.Verdict, u.Reason, u.Args = ProbablyUnused, g.Reason, g.Args
+				}
 			}
 		}
 		for spec, places := range r.Imports {

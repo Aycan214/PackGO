@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -23,6 +24,9 @@ type Tree struct {
 	Root  string
 	Files []File
 	set   map[string]int
+	// Outside are links to code outside of Root, Closed the folders that
+	// can't be opened. Neither was read.
+	Outside, Closed []string
 }
 
 // MaxFile is the size above which a source file is not read. Files that big
@@ -53,7 +57,8 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 			if rel == "" {
 				return err
 			}
-			return nil // a folder we may not read holds nothing we can check
+			t.Closed = append(t.Closed, rel)
+			return nil
 		}
 		join := func(name string) string {
 			if rel == "" {
@@ -76,6 +81,10 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 				}
 				if err := walk(path, rules); err != nil {
 					return err
+				}
+			case e.Type()&fs.ModeSymlink != 0:
+				if !skipDirs[name] && !ignored(rules, path, true) && t.leadsOut(path) {
+					t.Outside = append(t.Outside, path)
 				}
 			case e.Type().IsRegular():
 				// A lock file counts even if Git ignores it: it decides what
@@ -101,6 +110,26 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 	}
 	return t, nil
 }
+
+// leadsOut reports whether a link leads to a folder or a source file outside
+// of the project.
+func (t *Tree) leadsOut(rel string) bool {
+	root, err := filepath.EvalSymlinks(t.Root)
+	if err != nil {
+		return false
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		return false // it leads nowhere
+	}
+	if in, err := filepath.Rel(root, target); err == nil && filepath.IsLocal(in) {
+		return false
+	}
+	info, err := os.Stat(target)
+	return err == nil && (info.IsDir() || codeExt.MatchString(target))
+}
+
+var codeExt = regexp.MustCompile(`(?i)\.([cm]?[jt]sx?|vue|svelte|astro|go)$`)
 
 func isLock(name string) bool {
 	switch name {
