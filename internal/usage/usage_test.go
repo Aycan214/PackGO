@@ -186,6 +186,9 @@ func TestIdleFiles(t *testing.T) {
 		"another file uses the package":  {map[string]string{"src/x.ts": "import 'chart'"}, false},
 		"a page":                         {map[string]string{"src/components/ui/graph.tsx": "", "src/pages/ui/graph.tsx": "import 'chart'"}, false},
 		"loaded by the framework":        {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "nuxt": "3"}}`}, false},
+		"through a package of its name":  {map[string]string{"src/components/ui/graph.tsx": "", "src/components/ui/chart.tsx": "import 'chart'"}, true},
+		"next to a page of Next.js":      {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "next": "16"}}`, "src/components/ui/graph.tsx": "", "app/x/graph.tsx": "import 'chart'"}, true},
+		"a page of Next.js":              {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "next": "16"}}`, "src/components/ui/graph.tsx": "", "app/x/page.tsx": "import 'chart'"}, false},
 		"a published library":            {map[string]string{"package.json": `{"name": "t", "main": "src/main.tsx", "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
 	} {
 		files := map[string]string{"package.json": pkg}
@@ -372,5 +375,23 @@ func TestTestsWriteIntoATemplate(t *testing.T) {
 	})["template"].Uses["left-pad"]
 	if u.Verdict != Unclear {
 		t.Errorf("verdict %d (%s), want %d", u.Verdict, u.Reason, Unclear)
+	}
+}
+
+// date-fns is only there for a calendar that nobody shows.
+func TestIdlePassesOn(t *testing.T) {
+	files := map[string]string{
+		"package.json": `{"name": "t", "private": true, "dependencies": {"calendar": "1", "dates": "1"}}`,
+		"package-lock.json": `{"lockfileVersion": 3, "packages": {"": {"name": "t", "dependencies": {"calendar": "1", "dates": "1"}},
+			"node_modules/calendar": {"version": "1.0.0", "peerDependencies": {"dates": "1"}}, "node_modules/dates": {"version": "1.0.0"}}}`,
+		"src/main.ts":            "",
+		"src/components/day.tsx": "import 'calendar'",
+	}
+	if u := analyze(t, files).Uses["dates"]; len(u.Idle) != 1 {
+		t.Errorf("not idle: verdict %d (%s)", u.Verdict, u.Reason)
+	}
+	files["src/main.ts"] = "import './components/day'"
+	if u := analyze(t, files).Uses["dates"]; len(u.Idle) != 0 || u.Verdict != Used {
+		t.Errorf("idle: verdict %d (%s)", u.Verdict, u.Reason)
 	}
 }

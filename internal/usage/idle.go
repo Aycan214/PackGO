@@ -23,6 +23,7 @@ import (
 
 var (
 	partDir = regexp.MustCompile(`(?i)(^|/)(components?|ui|hooks|lib|libs|utils?|helpers?|common|shared|widgets|elements|blocks|sections|modals?|icons|effects|providers|contexts?|stores?|services)/`)
+	appDir  = regexp.MustCompile(`^(src/)?app/`)
 	// loadedDir are folders whose files a framework or a tool finds by itself.
 	loadedDir = regexp.MustCompile(`(?i)(^|/)(pages|routes|api|functions|server|cmd|commands|migrations?|seeds?|seeders|plugins|middlewares?|layouts|workers?|tasks|jobs|cron|lambdas?|handlers|controllers|resolvers|entities|models|schemas?|events|listeners|public|static|assets|theme|themes|extensions|scripts?|bin|tools?|config|types|typings|dist|build|out|vendor|[^/]*\.[^/]*|_[^/]*)/`)
 	// loadedFile are names with a meaning for a framework.
@@ -167,8 +168,9 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			}
 		}
 		lists := false // it reads folders
+		ms, _ := a.owners(s.file.Path)
 		for _, i := range s.code.Imports {
-			if !strings.Contains(i.Spec, "/") { // found through "baseUrl"
+			if !strings.Contains(i.Spec, "/") && a.locked[i.Spec] == nil && a.use(ms, i.Spec) == nil { // found through "baseUrl"
 				names(s.file.Path, i.Spec, anyFile)
 			}
 			lists = lists || listsFiles.MatchString(i.Spec)
@@ -208,6 +210,23 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			c.use.Idle = c.files
 		}
 	}
+	// What only such a package needs is as idle as that one.
+	for _, r := range a.results {
+		for changed := true; changed; {
+			changed = false
+			idle := map[string]bool{}
+			for name, u := range r.Uses {
+				idle[name] = len(u.Idle) > 0 || u.Verdict == Unused || u.Verdict == ProbablyUnused
+			}
+			needed, _ := a.peers(r.Manifest, idle)
+			for name, u := range r.Uses {
+				on := r.Uses[u.on]
+				if u.Leans == LeansPeer && len(u.Idle) == 0 && on != nil && len(on.Idle) > 0 && needed[name] == "" && needed[u.Dep.Real] == "" {
+					u.Idle, changed = on.Idle, true
+				}
+			}
+		}
+	}
 	return nil
 }
 
@@ -223,7 +242,14 @@ func (a *analysis) isPart(file string) bool {
 	if !partExt[strings.ToLower(path.Ext(file))] || !namable.MatchString(path.Base(file)) || loadedFile.MatchString(path.Base(file)) || !jsimports.Handles(file) {
 		return false
 	}
-	return partDir.MatchString(file) && !loadedDir.MatchString(folder(file)+"/") && !notShipped.MatchString(file)
+	if !partDir.MatchString(file) {
+		// Next.js serves only files with certain names in app/, see loadedFile.
+		ms, _ := a.owners(file)
+		if len(ms) == 0 || !appDir.MatchString(a.below(ms[0], file)) || !a.declares(ms[0], "next") {
+			return false
+		}
+	}
+	return !loadedDir.MatchString(folder(file)+"/") && !notShipped.MatchString(file)
 }
 
 func (a *analysis) declares(m *inventory.Manifest, name string) bool {
