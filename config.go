@@ -35,6 +35,10 @@ var (
 // loadConfig reads the config file. explicit is the --config value; without
 // it, a missing default file is not an error.
 func loadConfig(explicit, project string) (*fileConfig, error) {
+	// A path to a manifest means the project around it.
+	if info, err := os.Stat(project); err == nil && !info.IsDir() {
+		project = filepath.Dir(project)
+	}
 	var paths []string
 	for _, dir := range []string{project, "."} {
 		for _, name := range defaultConfigFiles {
