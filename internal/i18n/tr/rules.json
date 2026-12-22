@@ -115,6 +115,11 @@
       "description": "Proje bu paketi geliştirme için yazmış, ama hiçbir yerde kullanmıyor. Yine de her geliştiricinin bilgisayarına ve CI'a, yani parolaların ve anahtarların olduğu yere kuruluyor.",
       "remediation": "Kaldırın."
     },
+    "hygiene.unused-files": {
+      "title": "Yalnızca kullanılmayan dosyaların istediği paketler",
+      "description": "Kod bu paketleri import ediyor, ama yalnızca projedeki başka hiçbir dosyanın adını anmadığı dosyalarda. Bunlar çoğu zaman bir şablonla ya da bileşen kütüphanesiyle gelir. Paketler, hiç çalışmayan bir kod için kuruluyor ve açıkları için uğraşılıyor.",
+      "remediation": "Dosyalara bakın. Gerekmiyorlarsa önce dosyaları silin, sonra paketleri kaldırın."
+    },
     "hygiene.missing": {
       "title": "Kullanılıyor ama projede yazılı değil",
       "description": "Kod, package.json içinde adı olmayan bir paketi import ediyor. Yalnızca başka bir paket onu getirdiği sürece çalışır. Bir güncellemeden sonra ya da pnpm ile import başarısız olur; o zamana kadar da sürümünü kimse seçmemiştir.",

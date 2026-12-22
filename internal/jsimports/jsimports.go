@@ -51,6 +51,9 @@ type File struct {
 	// Installed are paths into node_modules, as HTML and CSS use them.
 	Installed []Literal
 	JSX       bool // it has JSX, which the compiler turns into react calls
+	// Keys are the names in front of a colon in an object that are written
+	// without quotes: autoprefixer in {plugins: {autoprefixer: {}}}.
+	Keys []Literal
 }
 
 var codeExt = map[string]bool{".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".mjs": true, ".cjs": true, ".mts": true, ".cts": true, ".es6": true}
@@ -129,6 +132,11 @@ func (f *File) code(src string, line int) {
 	for i, t := range l.tokens {
 		if (t.kind == tString || t.kind == tTemplate) && !used[i] && t.text != "" && len(t.text) < 512 {
 			f.Strings = append(f.Strings, Literal{t.text, t.line})
+		}
+		if t.kind == tIdent && i > 0 && i+1 < len(l.tokens) && l.tokens[i+1].kind == tPunct && l.tokens[i+1].text == ":" {
+			if b := l.tokens[i-1]; b.kind == tPunct && (b.text == "{" || b.text == ",") {
+				f.Keys = append(f.Keys, Literal{t.text, t.line})
+			}
 		}
 	}
 	for _, c := range l.comments {

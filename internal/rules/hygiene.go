@@ -25,7 +25,8 @@ func (r *run) hygiene() {
 }
 
 func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
-	var unclear []scanner.PackageRef
+	var unclear, idle []scanner.PackageRef
+	var idleFiles []string
 	for _, d := range m.Deps {
 		u := res.Uses[d.Name]
 		if u == nil || u.Dep != d || matches(r.Options.Keep, d.Name) || r.Options.Production && d.Group == inventory.Dev {
@@ -59,8 +60,27 @@ func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
 			ref.Detail = i18n.Tf(u.Reason, u.Args...)
 			unclear = append(unclear, ref)
 		default:
-			r.misplaced(m, res, d, u)
+			if len(u.Idle) == 0 || d.Group == inventory.Peer {
+				r.misplaced(m, res, d, u)
+				continue
+			}
+			ref := *r.declared("hygiene.unused-files", m, d).Package
+			ref.Detail = u.Idle[0]
+			if n := len(u.Idle) - 1; n > 0 {
+				ref.Detail = i18n.Tf("%s and %d more", u.Idle[0], n)
+			}
+			idle = append(idle, ref)
+			idleFiles = append(idleFiles, u.Idle...)
 		}
+	}
+	if len(idle) > 0 {
+		f := r.group("hygiene.unused-files", scanner.Place{File: m.Path}, idle, m.Dir)
+		f.Confidence = scanner.ConfidenceLikely
+		slices.Sort(idleFiles)
+		for _, p := range slices.Compact(idleFiles) {
+			f.Places = append(f.Places, scanner.Place{File: p})
+		}
+		r.add(f)
 	}
 	if len(unclear) > 0 {
 		f := r.group("hygiene.unused", scanner.Place{File: m.Path}, unclear, m.Dir, "unclear")

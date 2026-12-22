@@ -200,6 +200,14 @@ var all = []scanner.Rule{
 		Equivalents: map[string]string{"knip": "devDependencies", "depcheck": "devDependencies"},
 	},
 	{
+		ID: "hygiene.unused-files", Category: scanner.CategoryHygiene, Severity: low,
+		Title:       "Packages that only unused files need",
+		Description: "The code imports these packages, but only in files that no other file of the project names. Often they came with a template or a component library. The packages are installed, and checked for vulnerabilities, for code that never runs.",
+		Remediation: "Look at the files. If you don't need them, delete them, and then remove the packages.",
+		References:  []string{"https://docs.npmjs.com/cli/commands/npm-uninstall"},
+		Equivalents: map[string]string{"knip": "files"},
+	},
+	{
 		ID: "hygiene.missing", Category: scanner.CategoryHygiene, Severity: medium,
 		Title:       "Used but not declared",
 		Description: "The code imports a package that package.json doesn't name. It only works as long as another package happens to bring it along. After an update, or with pnpm, the import fails, and until then nobody chose its version.",

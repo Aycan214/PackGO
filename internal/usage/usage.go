@@ -51,7 +51,10 @@ type Use struct {
 	// Mentions are places that name it without clearly using it.
 	Mentions []Place
 	// Docs are mentions in documentation and comments.
-	Docs    []Place
+	Docs []Place
+	// Idle are the only files that import it, if no other file of the project
+	// names any of them.
+	Idle    []string
 	Verdict Verdict
 	// Reason explains the verdict in a sentence, for Unclear and
 	// ProbablyUnused. Args belong to it.
@@ -223,6 +226,9 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	if err := a.echoes(ctx); err != nil {
 		return nil, err
 	}
+	if err := a.idle(ctx, files); err != nil {
+		return nil, err
+	}
 	for m, r := range a.results {
 		for _, miss := range missing[m] {
 			r.Missing = append(r.Missing, *miss)
@@ -273,6 +279,9 @@ func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
 				s := &scanned{file: f, kind: classify(f.Path)}
 				if jsimports.Handles(f.Path) {
 					s.code = jsimports.Scan(f.Path, data)
+					if s.kind != kindConfig {
+						s.code.Keys = nil // names of anything
+					}
 				} else {
 					s.words = findWords(string(data), names)
 				}
@@ -410,6 +419,17 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 	}
 	for _, l := range s.code.Strings {
 		a.literal(ms, l.Text, at(l.Line), s.kind == kindConfig, s.file.Path)
+	}
+	for _, k := range s.code.Keys {
+		// {plugins: {autoprefixer: {}}} loads the package. Elsewhere such a
+		// key can also be a setting that only has the same name.
+		if u := a.use(ms, k.Text); u != nil && !settingKey[k.Text] {
+			if strings.Contains(s.file.Path, "postcss") {
+				u.other(at(k.Line), "config")
+			} else {
+				note(&u.Mentions, at(k.Line))
+			}
+		}
 	}
 	for _, c := range s.code.Comments {
 		for _, w := range findWords(c.Text, nil) {
@@ -556,6 +576,9 @@ func (a *analysis) command(ms []*inventory.Manifest, w string, p Place) {
 	}
 }
 
+// settingKey are packages with the name of a common setting.
+var settingKey = map[string]bool{"globals": true, "plugins": true, "rules": true, "extends": true, "env": true, "server": true, "build": true, "test": true, "url": true, "path": true, "port": true, "open": true, "watch": true, "mode": true, "entry": true, "output": true, "module": true, "resolve": true, "files": true, "ignores": true, "colors": true, "theme": true, "content": true, "assert": true, "util": true, "process": true, "events": true, "buffer": true, "crypto": true, "stream": true}
+
 func (a *analysis) binOwner(ms []*inventory.Manifest, cmd string) *Use {
 	if cmd == "" || strings.ContainsAny(cmd, "/\\$") {
 		return nil
@@ -585,6 +608,27 @@ func (a *analysis) bins(d *inventory.Dependency) []string {
 		return b
 	}
 	return []string{path.Base(d.Real)}
+}
+
+// handCommand returns a command that a package is known to bring along, or "".
+func (a *analysis) handCommand(d *inventory.Dependency) string {
+	if d.Package != nil {
+		if len(d.Package.Bin) > 0 {
+			return d.Package.Bin[0]
+		}
+		if a.opts.Bins != nil {
+			if b, ok := a.opts.Bins(d.Package); ok {
+				if len(b) == 0 {
+					return ""
+				}
+				return b[0]
+			}
+		}
+	}
+	if b := knownBins[d.Real]; b != nil {
+		return b[0]
+	}
+	return ""
 }
 
 // commandsUnknown reports whether a package has commands whose names nobody
@@ -741,6 +785,8 @@ func (a *analysis) decide(r *Result) {
 			set(Unclear, "TypeScript loads @types packages by itself, so PackGO can't see whether the code needs it")
 		case a.sources == 0:
 			set(Unclear, "PackGO found no source code that could use it")
+		case d.Group == inventory.Dev && a.handCommand(d) != "":
+			set(ProbablyUnused, "no script runs its command %s, but somebody may type it by hand", a.handCommand(d))
 		case len(u.Docs) > 0:
 			set(ProbablyUnused, "only a comment or documentation names it (%s)", u.Docs[0].File)
 		case r.Computed != nil:

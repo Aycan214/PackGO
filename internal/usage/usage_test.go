@@ -55,6 +55,10 @@ func TestVerdicts(t *testing.T) {
 		{"typescript", "src/a.ts", "let x", Used},
 		{"mocha", "test/a.js", "describe('x', () => {})", Unclear},
 		{"mocha", "src/a.js", "let x", Unused},
+		{"autoprefixer", "postcss.config.js", "module.exports = {plugins: {autoprefixer: {}}}", Used},
+		{"autoprefixer", "next.config.js", "module.exports = {x: {autoprefixer: {}}}", Unclear},
+		{"globals", "eslint.config.js", "export default [{languageOptions: {globals: {}}}]", Unused},
+		{"@expo/ngrok", "README.md", "npm install @expo/ngrok@^4 --save-dev", ProbablyUnused},
 		{"rimraf", "Makefile", "clean:\n\tnpx rimraf dist", Used},
 		{"moment-x", "src/a.js", "require('moment-' + x)", Used},
 	} {
@@ -125,5 +129,54 @@ func TestMadeUpModules(t *testing.T) {
 	})
 	if len(r.Missing) != 1 || r.Missing[0].Name != "@docusaurus/theme-common" {
 		t.Errorf("missing: %v", r.Missing)
+	}
+}
+
+// Nobody runs prettier in a script here, but people type "npx prettier .".
+func TestCommandsTypedByHand(t *testing.T) {
+	r := analyze(t, map[string]string{"package.json": `{"name": "t", "dependencies": {"semver": "1"}, "devDependencies": {"prettier": "1", "left-pad": "1"}}`, "src/index.js": ""})
+	for name, want := range map[string]Verdict{"prettier": ProbablyUnused, "left-pad": Unused, "semver": Unused} {
+		if got := r.Uses[name].Verdict; got != want {
+			t.Errorf("%s: verdict %d, want %d", name, got, want)
+		}
+	}
+}
+
+func TestIdleFiles(t *testing.T) {
+	const pkg = `{"name": "t", "private": true, "dependencies": {"chart": "1"}}`
+	idle := map[string]string{"src/main.tsx": "import './app'", "src/app.tsx": "import '@/components/ui/button'", "src/components/ui/button.tsx": "", "src/components/ui/graph.tsx": "import 'chart'"}
+	for name, c := range map[string]struct {
+		files map[string]string
+		want  bool
+	}{
+		"nobody names it":               {nil, true},
+		"another idle file names it":    {map[string]string{"src/components/ui/panel.tsx": "import './graph'"}, true},
+		"two idle files in a circle":    {map[string]string{"src/components/ui/panel.tsx": "import './graph'", "src/components/ui/graph.tsx": "import 'chart'; import './panel'"}, true},
+		"documentation of its own name": {map[string]string{"README.md": "the graph is nice"}, true},
+		"imported":                      {map[string]string{"src/app.tsx": "import '@/components/ui/graph'"}, false},
+		"imported in other letters":     {map[string]string{"src/app.tsx": "import '@/components/ui/Graph'"}, false},
+		"imported by a used file":       {map[string]string{"src/components/ui/button.tsx": "import './graph.js'"}, false},
+		"imported in documentation":     {map[string]string{"docs/a.md": "import G from '@site/src/components/ui/graph'"}, false},
+		"through baseUrl":               {map[string]string{"src/app.tsx": "import 'graph'"}, false},
+		"computed":                      {map[string]string{"src/app.tsx": "import(`./components/ui/${x}.tsx`)"}, false},
+		"pattern":                       {map[string]string{"src/app.tsx": "import.meta.glob('./components/**/*.tsx')"}, false},
+		"pattern with an alias":         {map[string]string{"src/app.tsx": "import.meta.glob('@/components/ui/*.tsx')"}, false},
+		"a whole folder":                {map[string]string{"src/app.tsx": "require.context('./components', true, /tsx$/)"}, false},
+		"a folder that is read":         {map[string]string{"src/app.ts": "import fs from 'node:fs'; fs.readdirSync(path.join(root, 'components'))"}, false},
+		"another file uses the package": {map[string]string{"src/x.ts": "import 'chart'"}, false},
+		"a page":                        {map[string]string{"src/components/ui/graph.tsx": "", "src/pages/ui/graph.tsx": "import 'chart'"}, false},
+		"loaded by the framework":       {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "nuxt": "3"}}`}, false},
+		"a published library":           {map[string]string{"package.json": `{"name": "t", "main": "src/main.tsx", "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
+	} {
+		files := map[string]string{"package.json": pkg}
+		for _, m := range []map[string]string{idle, c.files} {
+			for k, v := range m {
+				files[k] = v
+			}
+		}
+		u := analyze(t, files).Uses["chart"]
+		if got := len(u.Idle) > 0; got != c.want || u.Verdict != Used {
+			t.Errorf("%s: idle %v, verdict %d", name, u.Idle, u.Verdict)
+		}
 	}
 }

@@ -21,7 +21,7 @@ var knownBins = map[string][]string{
 	"@graphql-codegen/cli": {"graphql-codegen", "gql-gen", "graphql-code-generator"}, "ts-node": {"ts-node", "ts-node-esm", "ts-script", "ts-node-script"}, "@sveltejs/kit": {"svelte-kit"}, "sass": {"sass"}, "node-sass": {"node-sass"},
 	"concurrently": {"concurrently", "conc"}, "babel-cli": {"babel", "babel-node"}, "@ionic/cli": {"ionic"}, "@capacitor/cli": {"cap", "capacitor"}, "@swc/cli": {"swc", "spack"}, "@storybook/cli": {"sb", "storybook"}, "start-server-and-test": {"start-server-and-test", "start-test", "server-test"},
 	"@openapitools/openapi-generator-cli": {"openapi-generator-cli"}, "@microsoft/api-extractor": {"api-extractor"}, "all-contributors-cli": {"all-contributors"}, "nx": {"nx"}, "@nx/cli": {"nx"}, "@nrwl/cli": {"nx"}, "react-scripts": {"react-scripts"},
-	"commitizen": {"commitizen", "cz", "git-cz"}, "grunt-cli": {"grunt"}, "gulp-cli": {"gulp"}, "tailwindcss": {"tailwind", "tailwindcss"}, "@tailwindcss/cli": {"tailwindcss"}, "postcss-cli": {"postcss"}, "vue-tsc": {"vue-tsc"}, "@arethetypeswrong/cli": {"attw"}, "wrangler": {"wrangler", "wrangler2"}, "semantic-release": {"semantic-release"}, "rimraf": {"rimraf"}, "shx": {"shx"},
+	"commitizen": {"commitizen", "cz", "git-cz"}, "grunt-cli": {"grunt"}, "gulp-cli": {"gulp"}, "tailwindcss": {"tailwind", "tailwindcss"}, "@tailwindcss/cli": {"tailwindcss"}, "postcss-cli": {"postcss"}, "vue-tsc": {"vue-tsc"}, "@arethetypeswrong/cli": {"attw"}, "wrangler": {"wrangler", "wrangler2"}, "semantic-release": {"semantic-release"}, "rimraf": {"rimraf"}, "prettier": {"prettier"}, "eslint": {"eslint"}, "nodemon": {"nodemon"}, "tsx": {"tsx"}, "serve": {"serve"}, "http-server": {"http-server"}, "knip": {"knip"}, "depcheck": {"depcheck"}, "madge": {"madge"}, "drizzle-kit": {"drizzle-kit"}, "prisma": {"prisma"}, "plop": {"plop"}, "np": {"np"}, "shx": {"shx"},
 }
 
 // toolOfKey maps a key of package.json to the tool it configures.
@@ -101,7 +101,8 @@ var drivers = []struct {
 	{[]string{"sodium", "libsodium-wrappers", "tweetnacl", "@discordjs/opus", "opusscript", "node-opus", "ffmpeg-static", "bufferutil", "utf-8-validate", "erlpack", "zlib-sync"}, []string{"discord.js", "@discordjs/voice", "eris", "ws", "socket.io", "jsdom"}},
 	{[]string{"react-dom", "react"}, []string{"next", "gatsby", "@docusaurus/core", "@storybook/react", "react-scripts", "@remix-run/react", "nextra", "@astrojs/react", "@react-email/components"}},
 	{[]string{"vue", "vue-template-compiler", "@vue/compiler-sfc", "vue-server-renderer"}, []string{"nuxt", "@vue/cli-service", "vitepress", "vuepress", "vue-loader", "@vitejs/plugin-vue", "@astrojs/vue"}},
-	{[]string{"react-native"}, []string{"expo"}},
+	{[]string{"react-native", "@expo/ngrok", "@expo/metro-runtime", "react-native-web", "react-dom"}, []string{"expo"}},
+	{[]string{"prettier"}, []string{"eslint-config-prettier", "eslint-plugin-prettier"}},
 	{[]string{"sharp"}, []string{"next", "astro", "gatsby-plugin-sharp", "@nuxt/image"}},
 	{[]string{"playwright", "@vitest/browser", "@vitest/browser-playwright", "webdriverio", "jsdom", "happy-dom", "@vitest/ui", "@vitest/coverage-v8", "@vitest/coverage-istanbul", "@vitest/coverage-c8"}, []string{"vitest", "@angular/build"}},
 	{[]string{"@docusaurus/module-type-aliases", "@docusaurus/tsconfig", "@docusaurus/types", "@docusaurus/preset-classic", "@tsconfig/docusaurus"}, []string{"@docusaurus/core"}},

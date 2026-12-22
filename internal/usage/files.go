@@ -102,7 +102,7 @@ func findWords(text string, names map[string]bool) []word {
 		for j < len(text) && isWordByte(text[j]) {
 			j++
 		}
-		w := strings.TrimRight(text[i:j], ".-/")
+		w := strings.TrimRight(text[i:j], ".-/@")
 		quoted := i > 0 && (text[i-1] == '"' || text[i-1] == '\'') && j < len(text) && text[j] == text[i-1]
 		i = j
 		if len(w) < 2 || len(w) > 200 || len(out) > 20000 {

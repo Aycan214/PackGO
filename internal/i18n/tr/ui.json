@@ -288,6 +288,7 @@
     "ok": "tamam",
     "only %s fixes it, a new major version that the packages in between don't accept yet": "yalnızca %s düzeltiyor; bu, aradaki paketlerin henüz kabul etmediği yeni bir ana sürüm",
     "only %s fixes it, and %s can't force it for a single package": "yalnızca %s düzeltiyor ve %s bunu tek bir pakete dayatamıyor",
+    "no script runs its command %s, but somebody may type it by hand": "hiçbir betik %s komutunu çalıştırmıyor, ama biri elle yazıyor olabilir",
     "only a comment or documentation names it (%s)": "adı yalnızca bir yorumda veya belgede geçiyor (%s)",
     "only build scripts and settings import it": "yalnızca derleme betikleri ve ayar dosyaları import ediyor",
     "only imported in %s": "yalnızca şurada import ediliyor: %s",
