@@ -52,6 +52,15 @@ func ParseLock(data []byte, file string, manifests []*inventory.Manifest) *inven
 		l.Packages = nil
 		return l
 	}
+	if n := len(b.odd); n > 0 {
+		// One entry that PackGO doesn't understand is no reason to look away
+		// from all the others.
+		l.Problem = b.odd[0].Error()
+		l.Fix = "Run your package manager's install command so it writes the file again."
+		if n > 1 {
+			l.Problem += fmt.Sprintf(" and %d more", n-1)
+		}
+	}
 	l.Packages = b.list
 	Connect(l, manifests)
 	return l
@@ -73,6 +82,7 @@ type builder struct {
 	lock *inventory.Lockfile
 	byID map[string]*inventory.Package
 	list []*inventory.Package
+	odd  []error // entries that could not be read
 
 	manifests []*inventory.Manifest
 }

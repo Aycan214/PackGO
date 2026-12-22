@@ -118,6 +118,19 @@ func TestPrivateNamesStay(t *testing.T) {
 	}
 }
 
+// A lock file that can't be read makes the checks fail that need it.
+func TestUnreadableLock(t *testing.T) {
+	pkg := `{"name": "app", "dependencies": {"left": "^1.0.0"}}`
+	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
+	res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": "{", "a.js": "import 'left'"}, nil)
+	for _, c := range res.Report.Checks {
+		needs := c.Category != scanner.CategoryHygiene && c.Category != scanner.CategoryLockfile
+		if needs != (c.Status == scanner.StatusError) || needs && (c.Error == "" || c.Note == "") {
+			t.Errorf("%s: %s %q %q", c.Category, c.Status, c.Error, c.Note)
+		}
+	}
+}
+
 // If a service doesn't answer, the report says so and is not green.
 func TestServiceDown(t *testing.T) {
 	pkg := `{"name": "app", "dependencies": {"left": "^1.0.0"}}`

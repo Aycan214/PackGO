@@ -278,7 +278,8 @@ func (b *builder) berry(data []byte, manifests []*inventory.Manifest) error {
 		descriptors := strings.Split(m.key, ", ")
 		name, ref := splitID(yamlText(yamlGet(m.value, "resolution")))
 		if name == "" {
-			return fmt.Errorf("line %d: %s has no resolution", m.line, m.key)
+			b.odd = append(b.odd, fmt.Errorf("line %d: %s has no resolution", m.line, m.key))
+			continue
 		}
 		proto, rest, _ := strings.Cut(ref, ":")
 		if proto == "workspace" {
@@ -316,7 +317,8 @@ func (b *builder) berry(data []byte, manifests []*inventory.Manifest) error {
 			}
 		}
 		if p.Version == "" {
-			return fmt.Errorf("line %d: %s has no version", m.line, m.key)
+			b.odd = append(b.odd, fmt.Errorf("line %d: %s has no version", m.line, m.key))
+			continue
 		}
 		for _, e := range yamlEntries(yamlGet(m.value, "bin")) {
 			p.Bin = append(p.Bin, e.key)

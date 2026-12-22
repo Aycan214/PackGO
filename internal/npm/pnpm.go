@@ -30,7 +30,8 @@ func (b *builder) pnpm(data []byte) error {
 	for _, m := range yamlEntries(pkgs) {
 		p, err := b.pnpmPackage(m)
 		if err != nil {
-			return err
+			b.odd = append(b.odd, err)
+			continue
 		}
 		if p != nil {
 			byKey[normalizeKey(m.key)] = p
@@ -101,8 +102,11 @@ func (b *builder) pnpm(data []byte) error {
 
 func (b *builder) pnpmPackage(m yamlMember) (*inventory.Package, error) {
 	res := yamlGet(m.value, "resolution")
-	if yamlText(yamlGet(res, "directory")) != "" {
-		return nil, nil // a folder of the project
+	if yamlGet(res, "directory") != nil {
+		return nil, nil // a folder of the project, "" for the project itself
+	}
+	if t := yamlText(yamlGet(res, "type")); t == "variations" || t == "binary" {
+		return nil, nil // Node.js, Deno or Bun, which pnpm installs too
 	}
 	name, version := yamlText(yamlGet(m.value, "name")), yamlText(yamlGet(m.value, "version"))
 	keyName, keyVersion := splitID(normalizeKey(m.key))
@@ -118,6 +122,12 @@ func (b *builder) pnpmPackage(m yamlMember) (*inventory.Package, error) {
 	p := &inventory.Package{Name: name, Version: version, Line: m.line, Key: m.key, Integrity: yamlText(yamlGet(res, "integrity")),
 		Resolved: yamlText(yamlGet(res, "tarball")), Deprecated: yamlText(yamlGet(m.value, "deprecated"))}
 	p.Source = sourceOf(p.Resolved)
+	if strings.HasPrefix(keyVersion, "https://") {
+		// "zod4@https://registry.npmjs.org/zod/-/zod-4.4.3.tgz" is zod.
+		if real := tarballName(p.Resolved); real != "" {
+			p.Name = real
+		}
+	}
 	if strings.HasPrefix(p.Resolved, "file:") {
 		return nil, nil
 	}

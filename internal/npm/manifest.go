@@ -71,8 +71,8 @@ func ParseManifest(data []byte, file, dir string) *inventory.Manifest {
 	byName := map[string]*inventory.Dependency{}
 	for _, g := range []inventory.Group{inventory.Prod, inventory.Optional, inventory.Dev, inventory.Peer} {
 		for _, e := range root.Get(string(g)).Entries() {
-			if e.Value.Kind != jsontree.String {
-				continue
+			if e.Value.Kind != jsontree.String || strings.HasPrefix(e.Value.Str, "runtime:") {
+				continue // pnpm installs Node.js, Deno and Bun that way; they aren't packages
 			}
 			if d := byName[e.Key]; d != nil {
 				if d.Group == inventory.Prod && g == inventory.Optional {
@@ -228,6 +228,20 @@ func registryTarball(raw string) bool {
 		return false
 	}
 	return strings.Contains(u.Path, "/-/") || strings.HasPrefix(u.Path, "/download/") || strings.Contains(u.Path, "/npm/")
+}
+
+// tarballName is the package that an address of the public registry holds,
+// "" if it is another address.
+func tarballName(resolved string) string {
+	u, err := url.Parse(resolved)
+	if err != nil || resolved == "" || !DefaultRegistry(resolved) {
+		return ""
+	}
+	name, _, ok := strings.Cut(strings.TrimPrefix(u.Path, "/"), "/-/")
+	if !ok {
+		return ""
+	}
+	return name
 }
 
 // DefaultRegistry reports whether an address belongs to the public npm

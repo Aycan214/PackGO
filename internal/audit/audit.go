@@ -466,6 +466,12 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck 
 		needs[scanner.CategoryVuln] = append(needs[scanner.CategoryVuln], facts.Attacks)
 	}
 	declared, broken := 0, 0
+	var unread []*inventory.Lockfile
+	for _, l := range in.Project.Locks {
+		if l.Problem != "" && len(l.Packages) == 0 {
+			unread = append(unread, l)
+		}
+	}
 	var unknown []string // manifests without a lock file
 	for _, m := range in.Project.Manifests {
 		mine := 0
@@ -509,6 +515,9 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck 
 			r.Note = i18n.T("a public service did not answer; try again in a few minutes")
 		case declared == 0 && broken == 0:
 			r.Status, r.Note = scanner.StatusNotApplicable, i18n.T("the project declares no packages")
+		case len(needs[c]) > 0 && len(unread) > 0:
+			r.Status, r.Error = scanner.StatusError, scanner.Clean(unread[0].Path+": "+unread[0].Problem)
+			r.Note = i18n.T(unread[0].Fix)
 		case len(needs[c]) > 0 && len(unknown) > 0 && stuck != nil && !errors.Is(stuck, httpx.ErrOffline):
 			r.Status, r.Error = scanner.StatusError, scanner.Clean(stuck.Error())
 			r.Note = i18n.Tf("without a lock file nobody knows which versions %s installs, and PackGO could not work them out; create one and run it again", some(unknown))

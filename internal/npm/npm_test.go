@@ -185,6 +185,25 @@ func TestBrokenLocks(t *testing.T) {
 	}
 }
 
+// One entry that nobody has seen before doesn't hide the others.
+func TestOddEntry(t *testing.T) {
+	for name, c := range map[string]struct {
+		file, data string
+		odd        bool
+	}{
+		"pnpm, the project itself": {"pnpm-lock.yaml", "lockfileVersion: '6.0'\npackages:\n  /left@1.0.0:\n    resolution: {integrity: sha512-x}\n  'file:':\n    resolution: {directory: '', type: directory}\n    name: vue\n", false},
+		"pnpm, Node.js":            {"pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  node@runtime:26.15.1:\n    resolution: {type: variations}\n    version: 26.15.1\n    hasBin: true\n  left@1.0.0:\n    resolution: {integrity: sha512-x}\n", false},
+		"pnpm, an address":         {"pnpm-lock.yaml", "lockfileVersion: '9.0'\npackages:\n  old@https://registry.npmjs.org/left/-/left-1.0.0.tgz:\n    resolution: {integrity: sha512-x, tarball: https://registry.npmjs.org/left/-/left-1.0.0.tgz}\n    version: 1.0.0\n", false},
+		"pnpm":                     {"pnpm-lock.yaml", "lockfileVersion: '6.0'\npackages:\n  'new:thing':\n    resolution: {x: y}\n  /left@1.0.0:\n    resolution: {integrity: sha512-x}\n", true},
+		"yarn":                     {"yarn.lock", "__metadata:\n  version: 8\n\n\"new@npm:1\":\n  version: 1.0.0\n\n\"left@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"left@npm:1.0.0\"\n", true},
+	} {
+		l := ParseLock([]byte(c.data), c.file, nil)
+		if len(l.Packages) != 1 || l.Packages[0].ID() != "left@1.0.0" || (l.Problem != "") != c.odd || (l.Fix != "") != c.odd {
+			t.Errorf("%s: %d packages, problem %q", name, len(l.Packages), l.Problem)
+		}
+	}
+}
+
 func TestPnpmKeys(t *testing.T) {
 	for key, want := range map[string]string{
 		"/debug/2.6.9": "debug@2.6.9", "/@babel/core/7.0.0_react@17.0.0": "@babel/core@7.0.0", "/debug@4.3.4(supports-color@8)": "debug@4.3.4",
