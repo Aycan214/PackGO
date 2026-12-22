@@ -85,7 +85,7 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-const parallel = 24
+const parallel = 32
 
 // New creates a client.
 func New(o Options) *Client {
@@ -107,7 +107,7 @@ func New(o Options) *Client {
 	if rt == nil {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.MaxIdleConnsPerHost, t.MaxConnsPerHost = parallel, parallel
-		t.ResponseHeaderTimeout = 30 * time.Second
+		t.ResponseHeaderTimeout = 12 * time.Second
 		rt = t
 	}
 	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
@@ -275,6 +275,12 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 		return nil, -1, err
 	}
 	req.Header.Set("User-Agent", "packgo/"+version.String())
+	if req.URL.Host == "proxy.golang.org" {
+		// Only what the proxy knows already. Asked about a module it has never
+		// seen, it would look for its repository first, which can take minutes,
+		// and then make the module public in its index.
+		req.Header.Set("Disable-Module-Fetch", "true")
+	}
 	if r.Accept != "" {
 		req.Header.Set("Accept", r.Accept)
 	}

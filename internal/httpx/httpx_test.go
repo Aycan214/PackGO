@@ -119,3 +119,25 @@ func TestGivesUp(t *testing.T) {
 		t.Error("asked again")
 	}
 }
+
+// Without the header, a question about a module that doesn't exist can take a
+// minute and puts its name into a public index.
+func TestGoProxyFetchesNothing(t *testing.T) {
+	var with, without bool
+	c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		if r.URL.Host == "proxy.golang.org" {
+			with = r.Header.Get("Disable-Module-Fetch") == "true"
+		} else {
+			without = r.Header.Get("Disable-Module-Fetch") == ""
+		}
+		return 200, "", nil
+	})})
+	for _, u := range []string{"https://proxy.golang.org/example.com/m/v2/@latest", "https://registry.npmjs.org/x"} {
+		if _, err := c.Do(t.Context(), Request{URL: u}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !with || !without {
+		t.Error("the header belongs on requests to the Go proxy, and only there")
+	}
+}
