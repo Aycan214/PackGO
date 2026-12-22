@@ -45,8 +45,13 @@ func (a *analysis) echoes(ctx context.Context) error {
 				if kind == kindSkip || kind == kindDocs || listFile.MatchString(files[i].Path) {
 					continue
 				}
-				data, err := a.t.Source(files[i])
-				if err != nil || data == nil || isBinary(data) {
+				// Large files too: they were too much for the first look.
+				data, err := a.t.Read(files[i].Path)
+				if err != nil {
+					found[i] = append(found[i], hit{"", Place{File: files[i].Path}})
+					continue
+				}
+				if isBinary(data) {
 					continue
 				}
 				text := string(data)
@@ -68,6 +73,16 @@ func (a *analysis) echoes(ctx context.Context) error {
 	wg.Wait()
 	for _, hits := range found {
 		for _, h := range hits {
+			if h.name == "" { // nobody knows what stands in there
+				for _, list := range open {
+					for _, u := range list {
+						if u.Verdict != Unclear {
+							u.Verdict, u.Reason, u.Args = Unclear, "%s could not be read, and it may use the package", []any{h.at.File}
+						}
+					}
+				}
+				continue
+			}
 			for _, u := range open[h.name] {
 				if u.Verdict == Unclear || slices.ContainsFunc(u.Docs, func(p Place) bool { return p.File == h.at.File }) {
 					continue // that comment is known already

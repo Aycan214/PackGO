@@ -3,6 +3,7 @@ package usage
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Aycan214/packgo/internal/project"
@@ -97,15 +98,17 @@ func TestLastLook(t *testing.T) {
 		file, text string
 		want       Verdict
 	}{
-		"script of another folder":   {"tools/build/x.cs", `File.Copy("../node_modules/leftpad/x.wasm")`, Unclear},
-		"CI job":                     {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: npx leftpad publish\n", Used},
-		"CI job, more in front":      {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: cd x && npx leftpad\n", Used},
-		"an ordinary word in prose":  {"src/x.go", "// the leftpad of the page", Unused},
-		"another package's name":     {"src/x.go", `"leftpadding"`, Unused},
-		"part of a path":             {"src/x.go", `"@types/leftpad-x"`, Unused},
-		"in quotes in another place": {"src/x.go", `run("leftpad")`, Unclear},
-		"a list of licenses":         {"THIRD-PARTY-NOTICES.json", `{"leftpad": "MIT"}`, Unused},
-		"peer of a member":           {"packages/a/package.json", `{"name": "a", "peerDependencies": {"leftpad": "*"}}`, Unclear},
+		"script of another folder":     {"tools/build/x.cs", `File.Copy("../node_modules/leftpad/x.wasm")`, Unclear},
+		"CI job":                       {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: npx leftpad publish\n", Used},
+		"CI job, more in front":        {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: cd x && npx leftpad\n", Used},
+		"an ordinary word in prose":    {"src/x.go", "// the leftpad of the page", Unused},
+		"another package's name":       {"src/x.go", `"leftpadding"`, Unused},
+		"part of a path":               {"src/x.go", `"@types/leftpad-x"`, Unused},
+		"in quotes in another place":   {"src/x.go", `run("leftpad")`, Unclear},
+		"a list of licenses":           {"THIRD-PARTY-NOTICES.json", `{"leftpad": "MIT"}`, Unused},
+		"too large for the first look": {"src/big.js", strings.Repeat("// filler\n", 1<<18) + "import x from 'leftpad'", Unclear},
+		"larger than anything":         {"src/huge.js", strings.Repeat("// filler\n", 7<<20), Unclear},
+		"peer of a member":             {"packages/a/package.json", `{"name": "a", "peerDependencies": {"leftpad": "*"}}`, Unclear},
 	} {
 		r := analyze(t, map[string]string{"package.json": `{"name": "t", "workspaces": ["packages/*"], "dependencies": {"leftpad": "1"}}`, "src/index.js": "", c.file: c.text})
 		if got := r.Uses["leftpad"].Verdict; got != c.want {

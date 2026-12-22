@@ -81,6 +81,7 @@ type Purpose string
 
 const (
 	Vulns    Purpose = "vulns"
+	Attacks  Purpose = "attacks"  // which vulnerabilities attackers use
 	Versions Purpose = "versions" // the npm registry's data about versions
 	Newest   Purpose = "newest"
 	Dates    Purpose = "dates" // dates, licenses and repositories
@@ -271,6 +272,7 @@ func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package) {
 		f.fail(Vulns, err)
 		return
 	}
+	f.fail(Attacks, c.Attacks)
 	f.Vulns = found
 	f.safe(ctx, c, found)
 }

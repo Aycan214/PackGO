@@ -144,7 +144,7 @@ func (w *World) answer(u *url.URL, body []byte) any {
 		return w.osv(strings.TrimPrefix(p, "v1/"), body)
 	case "proxy.golang.org":
 		return w.proxy(u.Path[1:])
-	case "raw.githubusercontent.com":
+	case "raw.githubusercontent.com", "www.cisa.gov":
 		list := []m{}
 		for i := range 1000 { // PackGO doesn't trust a list that is too short
 			list = append(list, m{"cveID": fmt.Sprintf("CVE-1999-%04d", i)})

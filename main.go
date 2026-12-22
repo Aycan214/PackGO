@@ -23,6 +23,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/Aycan214/packgo/internal/audit"
+	"github.com/Aycan214/packgo/internal/httpx"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/reporter"
 	"github.com/Aycan214/packgo/internal/scanner"
@@ -115,6 +116,9 @@ func checkForTUI(ctx context.Context, path string) (*scanner.Report, error) {
 	return res.Report, nil
 }
 
+// client asks the public services. Tests put a made-up world in its place.
+var client *httpx.Client
+
 // checkFlags are the flags that every command that checks a project has.
 type checkFlags struct {
 	only, skip, private, keep, allow, deny string
@@ -142,7 +146,7 @@ func (c *checkFlags) define(name string) *flag.FlagSet {
 // options checks the flags, before anything is read.
 func (c *checkFlags) options(target string) (audit.Options, error) {
 	opts := audit.Options{Target: target, Only: splitCSV(c.only), Skip: splitCSV(c.skip), Offline: c.offline, Production: c.production,
-		Private: splitCSV(c.private), Keep: splitCSV(c.keep), Allow: splitCSV(c.allow), Deny: splitCSV(c.deny), Now: time.Now()}
+		Private: splitCSV(c.private), Keep: splitCSV(c.keep), Allow: splitCSV(c.allow), Deny: splitCSV(c.deny), Now: time.Now(), Client: client}
 	if strings.TrimSpace(c.lang) != "" {
 		if err := i18n.SetLang(c.lang); err != nil {
 			return opts, fmt.Errorf("--lang: %v", err)

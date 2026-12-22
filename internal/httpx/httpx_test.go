@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -85,5 +86,36 @@ func TestRetriesAndLimits(t *testing.T) {
 	}
 	if n != 1 {
 		t.Errorf("a missing page was asked for %d times", n)
+	}
+}
+
+// A service that can't be reached must not cost minutes, once for each of a
+// thousand packages.
+func TestGivesUp(t *testing.T) {
+	n, up := 0, false
+	c := New(Options{Dir: t.TempDir(), Transport: fake(func(*http.Request) (int, string, http.Header) {
+		if n++; up {
+			return 200, "{}", nil
+		}
+		return 503, "", nil
+	})})
+	c.pause = time.Microsecond
+	ask := func(host string) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://" + host + "/" + strconv.Itoa(n)})
+		return err
+	}
+	for range 100 {
+		if ask("api.osv.dev") == nil {
+			t.Fatal("no error")
+		}
+	}
+	if n != giveUp*4 {
+		t.Errorf("%d tries, want %d", n, giveUp*4)
+	}
+	if up = true; ask("api.deps.dev") != nil {
+		t.Error("the other services still answer")
+	}
+	if ask("api.osv.dev") == nil {
+		t.Error("asked again")
 	}
 }

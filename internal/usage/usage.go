@@ -109,6 +109,7 @@ type analysis struct {
 	// anywhere is one import of a package from any file of the project.
 	anywhere map[string]Place
 	byName   map[string]*inventory.Manifest
+	sources  int // code files read in the whole project
 }
 
 // index speeds up the questions asked for every string of every file.
@@ -212,6 +213,9 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 		if r := a.results[m]; r != nil {
 			a.implied(r, tools)
 		}
+	}
+	for _, r := range a.results {
+		a.sources += r.Sources
 	}
 	for _, r := range a.results {
 		a.decide(r)
@@ -735,6 +739,8 @@ func (a *analysis) decide(r *Result) {
 			set(Unclear, "it brings commands along, but their names are unknown without the registry")
 		case strings.HasPrefix(name, "@types/"):
 			set(Unclear, "TypeScript loads @types packages by itself, so PackGO can't see whether the code needs it")
+		case a.sources == 0:
+			set(Unclear, "PackGO found no source code that could use it")
 		case len(u.Docs) > 0:
 			set(ProbablyUnused, "only a comment or documentation names it (%s)", u.Docs[0].File)
 		case r.Computed != nil:

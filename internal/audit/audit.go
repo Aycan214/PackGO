@@ -171,7 +171,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	rep.Plan = plan.Build(ctx, in, rep.Findings)
 	rep.Packages = list(in, rep.Findings)
-	rep.Checks = checks(in, cats)
+	rep.Checks = checks(in, cats, on)
 	coverPrivate(rep, in)
 	for _, s := range h.Stats() {
 		src := scanner.Source{Name: s.Name, URL: "https://" + s.Host, Requests: s.Requests, Cached: s.Cached}
@@ -399,13 +399,16 @@ func ownLicense(p *inventory.Project, tree *project.Tree) string {
 
 // checks says for every category whether it could run. A category that could
 // not see everything makes the verdict incomplete.
-func checks(in *rules.Input, cats []scanner.Category) []scanner.CheckResult {
+func checks(in *rules.Input, cats []scanner.Category, on map[string]bool) []scanner.CheckResult {
 	needs := map[scanner.Category][]facts.Purpose{
 		scanner.CategoryMalware: {facts.Vulns, facts.Versions},
 		scanner.CategoryVuln:    {facts.Vulns},
 		scanner.CategorySupply:  {facts.Versions, facts.Dates},
 		scanner.CategoryUpkeep:  {facts.Newest, facts.Dates},
 		scanner.CategoryLicense: {facts.Dates},
+	}
+	if on["vuln.exploited"] {
+		needs[scanner.CategoryVuln] = append(needs[scanner.CategoryVuln], facts.Attacks)
 	}
 	declared, locked, broken := 0, 0, 0
 	for _, m := range in.Project.Manifests {

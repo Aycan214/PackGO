@@ -23,7 +23,12 @@ import (
 )
 
 // Client asks the services.
-type Client struct{ H *httpx.Client }
+type Client struct {
+	H *httpx.Client
+	// Attacks is why nobody knows which vulnerabilities are used in attacks,
+	// nil if that is known. Lookup sets it.
+	Attacks error
+}
 
 // Query names a package version.
 type Query struct {
@@ -424,7 +429,8 @@ func applies(q Query, r *record) (fixed string, imports []GoImport) {
 
 // rate adds what the found records don't say: severities from aliases, the
 // KEV list and EPSS. Without KEV and EPSS the result is still right, only
-// less precise, so their failure is reported through the client's statistics.
+// less precise. A failure of KEV goes to Attacks; that of EPSS stands in the
+// client's statistics, because no rule depends on it.
 func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 	var open []*Vuln
 	var cves []string
@@ -466,7 +472,10 @@ func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 	if len(cves) == 0 {
 		return nil
 	}
-	kev, _ := c.kev(ctx)
+	kev, err := c.kev(ctx)
+	if err != nil {
+		c.Attacks = err
+	}
 	epss, _ := c.epss(ctx, cves)
 	for _, vs := range all {
 		for _, v := range vs {
@@ -481,9 +490,11 @@ func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 
 func (c *Client) kev(ctx context.Context) (map[string]bool, error) {
 	var ids []string
-	err := c.H.GetJSON(ctx, httpx.Request{
-		URL: "https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json", TTL: 12 * time.Hour,
-		Reduce: func(data []byte) ([]byte, error) {
+	var err error
+	// The same list in CISA's repository and on its website, which some
+	// networks can't reach.
+	for _, at := range []string{"https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"} {
+		if err = c.H.GetJSON(ctx, httpx.Request{URL: at, TTL: 12 * time.Hour, Reduce: func(data []byte) ([]byte, error) {
 			var a struct{ Vulnerabilities []struct{ CVEID string } }
 			if err := json.Unmarshal(data, &a); err != nil {
 				return nil, err
@@ -496,7 +507,10 @@ func (c *Client) kev(ctx context.Context) (map[string]bool, error) {
 				return nil, errors.New("the KEV list is too short")
 			}
 			return json.Marshal(ids)
-		}}, &ids)
+		}}, &ids); err == nil {
+			break
+		}
+	}
 	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		out[id] = true

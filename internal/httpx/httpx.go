@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,10 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	// Small container images such as node:slim have no root certificates.
+	// These are Mozilla's, and only used if the system has none.
+	_ "golang.org/x/crypto/x509roots/fallback"
 
 	"github.com/Aycan214/packgo/internal/version"
 )
@@ -41,6 +46,7 @@ var hosts = map[string]string{
 	"api.npmjs.org":             "npm downloads",
 	"proxy.golang.org":          "Go module proxy",
 	"raw.githubusercontent.com": "CISA KEV",
+	"www.cisa.gov":              "CISA KEV",
 	"api.first.org":             "EPSS",
 }
 
@@ -62,7 +68,12 @@ type Client struct {
 
 	mu    sync.Mutex
 	stats map[string]*Stat
+	// failed counts the requests to a host that failed in a row. A service
+	// that can't be reached is not worth waiting for a thousand times.
+	failed map[string]int
 }
+
+const giveUp = 5
 
 // Options configure a Client.
 type Options struct {
@@ -99,7 +110,7 @@ func New(o Options) *Client {
 		t.ResponseHeaderTimeout = 30 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
 	c.http = &http.Client{Transport: rt, Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || req.URL.Host != via[0].URL.Host || len(via) > 3 {
 			return errRedirect
@@ -183,8 +194,25 @@ func (c *Client) Do(ctx context.Context, r Request) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	c.count(u.Host, func(s *Stat) { s.Requests++ })
+	var before error
+	c.count(u.Host, func(s *Stat) {
+		if c.failed[u.Host] >= giveUp {
+			before = s.Err
+		} else {
+			s.Requests++
+		}
+	})
+	if before != nil {
+		return nil, before
+	}
 	data, err := c.fetch(ctx, r)
+	if ctx.Err() == nil {
+		c.count(u.Host, func(*Stat) {
+			if c.failed[u.Host]++; err == nil || errors.Is(err, ErrNotFound) {
+				c.failed[u.Host] = 0
+			}
+		})
+	}
 	switch {
 	case errors.Is(err, ErrNotFound):
 		c.store(key, nil, http.StatusNotFound)
@@ -218,15 +246,14 @@ func (c *Client) GetJSON(ctx context.Context, r Request, out any) error {
 }
 
 func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
-	var last error
-	for try := range 4 {
+	const tries = 4
+	for try := 1; ; try++ {
 		data, wait, err := c.once(ctx, r)
-		if err == nil || errors.Is(err, ErrNotFound) || wait < 0 {
+		if err == nil || errors.Is(err, ErrNotFound) || wait < 0 || try == tries {
 			return data, err
 		}
-		last = err
 		if wait == 0 {
-			wait = c.pause << (2 * try)
+			wait = c.pause << (2 * (try - 1))
 		}
 		select {
 		case <-time.After(min(wait, 20*time.Second)):
@@ -234,7 +261,6 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 			return nil, ctx.Err()
 		}
 	}
-	return nil, last
 }
 
 // once makes one attempt. wait is how long to wait before the next one: 0
@@ -261,8 +287,9 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 		if errors.As(err, &ue) {
 			err = ue.Err // without the address, which holds package names
 		}
-		if errors.Is(err, errRedirect) {
-			return nil, -1, err
+		var cert *tls.CertificateVerificationError
+		if errors.Is(err, errRedirect) || errors.As(err, &cert) {
+			return nil, -1, err // the same the next time
 		}
 		return nil, 0, err
 	}

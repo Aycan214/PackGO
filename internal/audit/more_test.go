@@ -126,7 +126,25 @@ func TestServiceDown(t *testing.T) {
 			}
 		}
 	}
-	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
+	// Nobody knows which vulnerabilities attackers use: that is said, and the
+	// vulnerabilities themselves are still there. One address of CISA's is
+	// enough.
+	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "LOW", KEV: true, Aliases: []string{"CVE-2024-1"}}}}
+	for _, down := range [][]string{{"raw.githubusercontent.com"}, {"raw.githubusercontent.com", "www.cisa.gov"}} {
+		w.Down = map[string]bool{}
+		for _, h := range down {
+			w.Down[h] = true
+		}
+		res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "left@1.0.0"), "a.js": "import 'left'"}, nil)
+		rule, failed := "vuln.exploited", 0
+		if len(down) == 2 {
+			rule, failed = "vuln.known", 1
+		}
+		if n := len(res.Report.FailedChecks()); n != failed || !slices.ContainsFunc(res.Report.Findings, func(f scanner.Finding) bool { return f.RuleID == rule }) {
+			t.Errorf("without %q: %d failed checks, want %d and a finding of %s", down, n, failed, rule)
+		}
+	}
+	w = &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
 	res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "left@1.0.0"), "a.js": "import 'left'"}, func(o *Options) { o.Offline, o.Client = true, nil; t.Setenv("PACKGO_CACHE_DIR", t.TempDir()) })
 	if len(res.Report.Unavailable()) == 0 {
 		t.Error("offline without a cache, but every check says it ran")

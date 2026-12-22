@@ -90,7 +90,7 @@ func uiTexts(t *testing.T) []string {
 				}
 			case *ast.AssignStmt: // texts that a report translates later
 				for i, l := range n.Lhs {
-					if sel, ok := l.(*ast.SelectorExpr); ok && len(n.Rhs) == len(n.Lhs) && slices.Contains([]string{"Problem", "Fix", "Unsure"}, sel.Sel.Name) {
+					if sel, ok := l.(*ast.SelectorExpr); ok && len(n.Rhs) == len(n.Lhs) && slices.Contains([]string{"Problem", "Fix", "Unsure", "Reason"}, sel.Sel.Name) {
 						literal(n.Rhs[i])
 					}
 				}
