@@ -437,6 +437,9 @@ func (a *analysis) collectAliases(s *scanned) {
 		}
 		for _, e := range n.Get("compilerOptions").Get("paths").Entries() {
 			add(e.Key)
+			if ms, _ := a.owners(s.file.Path); len(ms) > 0 && slices.ContainsFunc(e.Value.Strings(), func(to string) bool { return strings.HasPrefix(to, "../") }) {
+				a.link(ms[0], nil)
+			}
 		}
 		return
 	}

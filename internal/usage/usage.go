@@ -129,9 +129,12 @@ type analysis struct {
 	// the parts of the project that import it.
 	anywhere map[string]Place
 	users    map[string]map[*inventory.Manifest]bool
-	byName   map[string]*inventory.Manifest
-	styles   map[string]bool // kinds of style sheets that something names
-	sources  int             // code files read in the whole project
+	// links are the parts of the project whose files another part imports by
+	// path; from nil if a path alias leads out of its folder.
+	links   map[*inventory.Manifest]map[*inventory.Manifest]bool
+	byName  map[string]*inventory.Manifest
+	styles  map[string]bool // kinds of style sheets that something names
+	sources int             // code files read in the whole project
 }
 
 // index speeds up the questions asked for every string of every file.
@@ -155,7 +158,7 @@ type scanned struct {
 
 // AnalyzeNPM works out the usage of every package.json.
 func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts Options) (map[*inventory.Manifest]*Result, error) {
-	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}}
+	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, links: map[*inventory.Manifest]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}}
 	for _, m := range p.Manifests {
 		if m.Ecosystem != inventory.NPM || m.Problem != "" {
 			continue
@@ -402,6 +405,10 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 	for _, i := range s.code.Imports {
 		if name := jsimports.PackageOf(i.Spec); name != "" {
 			seen(name, i.Line)
+		} else if len(ms) > 0 && strings.HasPrefix(i.Spec, ".") {
+			if to, _ := a.owners(strings.TrimPrefix(path.Join("/", folder(s.file.Path), i.Spec), "/")); len(to) > 0 && to[0] != ms[0] {
+				a.link(ms[0], to[0])
+			}
 		}
 	}
 	if s.kind == kindShell || s.kind == kindConfig {
@@ -840,18 +847,44 @@ func (a *analysis) shadowed(m *inventory.Manifest, name string) bool {
 // has to bring those along, even if only another part of the project names them.
 var packers = []string{"next", "nuxt", "nuxt3", "astro", "@sveltejs/kit", "@remix-run/dev", "@react-router/dev", "@solidjs/start", "vinxi", "nitro", "nitropack", "esbuild", "tsup", "tsdown", "rollup", "rolldown", "unbuild", "pkgroll", "bunchee", "@vercel/ncc", "electron", "electron-vite", "serverless", "serverless-esbuild", "wrangler", "@nestjs/cli", "nx", "webpack-node-externals", "expo", "react-native"}
 
-func (a *analysis) packs(m *inventory.Manifest) bool {
-	return slices.ContainsFunc(packers, func(n string) bool { return a.declares(m, n) })
+func (a *analysis) link(from, to *inventory.Manifest) {
+	if a.links[from] == nil {
+		a.links[from] = map[*inventory.Manifest]bool{}
+	}
+	a.links[from][to] = true
+}
+
+// packs reports whether m may pack the code of another part of the project
+// into its own build, and leave some packages out of it.
+func (a *analysis) packs(m, part *inventory.Manifest) bool {
+	if !slices.ContainsFunc(packers, func(n string) bool { return a.declares(m, n) }) {
+		return false
+	}
+	seen := map[*inventory.Manifest]bool{}
+	var walk func(x *inventory.Manifest) bool
+	walk = func(x *inventory.Manifest) bool {
+		if x == part || x == nil {
+			return true
+		}
+		if seen[x] {
+			return false
+		}
+		seen[x] = true
+		for to := range a.links[x] {
+			if walk(to) {
+				return true
+			}
+		}
+		return slices.ContainsFunc(x.Deps, func(d *inventory.Dependency) bool { return a.byName[d.Real] != nil && walk(a.byName[d.Real]) })
+	}
+	return part == nil || walk(m)
 }
 
 // elsewhere reports whether every part of the project that imports a package
 // declares it itself, so that m doesn't have to.
 func (a *analysis) elsewhere(m *inventory.Manifest, name string) bool {
-	if a.packs(m) {
-		return false
-	}
 	for user := range a.users[name] {
-		if !a.declaresApart(user, m, name) {
+		if a.packs(m, user) || !a.declaresApart(user, m, name) {
 			return false
 		}
 	}

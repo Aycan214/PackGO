@@ -92,7 +92,7 @@ func (a *analysis) echoes(ctx context.Context) error {
 			}
 			ms, _ := a.owners(h.at.File)
 			for _, u := range open[h.name] {
-				if len(ms) > 0 && ms[0] != u.m && !a.packs(u.m) && a.declaresApart(ms[0], u.m, h.name) || h.name == "tsx" && path.Base(h.at.File) == "components.json" {
+				if len(ms) > 0 && ms[0] != u.m && !a.packs(u.m, ms[0]) && a.declaresApart(ms[0], u.m, h.name) || h.name == "tsx" && path.Base(h.at.File) == "components.json" {
 					continue // it means the other one's, or a setting of shadcn
 				}
 				if u.Verdict == Unclear || slices.ContainsFunc(u.Docs, func(p Place) bool { return p.File == h.at.File }) {

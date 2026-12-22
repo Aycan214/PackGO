@@ -242,19 +242,26 @@ func TestNamesOfNode(t *testing.T) {
 // The root lists what only a package below uses.
 func TestAnotherPartUsesIt(t *testing.T) {
 	for name, c := range map[string]struct {
-		root, below string
+		root, below string // more dependencies of the two
+		file, text  string
 		want        Verdict
 	}{
-		"declares it itself":  {`{}`, `{"left-pad": "1"}`, ProbablyUnused},
-		"does not":            {`{}`, `{}`, Used},
-		"left out of a build": {`{"next": "16"}`, `{"left-pad": "1"}`, Unclear},
+		"declares it itself":        {``, `"left-pad": "1"`, "", "", ProbablyUnused},
+		"does not":                  {``, ``, "", "", Used},
+		"an app that has it apart":  {`, "next": "16"`, `"left-pad": "1"`, "", "", ProbablyUnused},
+		"an app that packs it":      {`, "next": "16", "a": "workspace:*"`, `"left-pad": "1"`, "", "", Unclear},
+		"an app that imports files": {`, "next": "16"`, `"left-pad": "1"`, "x.js", "import './packages/a/x'", Unclear},
+		"an app with an alias":      {`, "next": "16"`, `"left-pad": "1"`, "tsconfig.json", `{"compilerOptions": {"paths": {"a/*": ["../x/*"]}}}`, Unclear},
 	} {
-		r := analyze(t, map[string]string{
-			"package.json":            `{"name": "t", "private": true, "workspaces": ["packages/*"], "dependencies": {"left-pad": "1"}, "devDependencies": ` + c.root + `}`,
-			"packages/a/package.json": `{"name": "a", "private": true, "dependencies": ` + c.below + `}`,
+		files := map[string]string{
+			"package.json":            `{"name": "t", "private": true, "workspaces": ["packages/*"], "dependencies": {"left-pad": "1"` + c.root + `}}`,
+			"packages/a/package.json": `{"name": "a", "private": true, "dependencies": {` + c.below + `}}`,
 			"packages/a/x.js":         "import 'left-pad'",
-		})
-		if u := r.Uses["left-pad"]; u.Verdict != c.want {
+		}
+		if c.file != "" {
+			files[c.file] = c.text
+		}
+		if u := analyze(t, files).Uses["left-pad"]; u.Verdict != c.want {
 			t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, c.want)
 		}
 	}
