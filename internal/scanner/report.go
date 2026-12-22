@@ -34,14 +34,6 @@ type CheckResult struct {
 	DurationMs int64       `json:"duration_ms"`
 }
 
-// OtherDatabase is a migration that was left out, because it is written for
-// another database.
-type OtherDatabase struct {
-	Path     string `json:"path"`
-	Database string `json:"database"`
-	Why      string `json:"why"`
-}
-
 // Unreadable is a file PackGO had to leave out.
 type Unreadable struct {
 	Path   string `json:"path"`
@@ -77,9 +69,12 @@ type Source struct {
 
 // Step is one step of the action plan.
 type Step struct {
-	// Action is remove, move, upgrade, refresh, override, replace or wait.
+	// Action is remove, move, add, upgrade, refresh, override, replace, relock
+	// or wait.
 	Action  string `json:"action"`
 	Package string `json:"package"`
+	// Packages are all of them, if the step is about several.
+	Packages []string `json:"packages,omitempty"`
 	// Via is the package that has to change when Package is a transitive one.
 	Via  string `json:"via,omitempty"`
 	From string `json:"from,omitempty"`

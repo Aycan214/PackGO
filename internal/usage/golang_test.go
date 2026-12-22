@@ -122,7 +122,9 @@ func TestGoAgreesWithTidy(t *testing.T) {
 				}
 				var direct []string
 				for line := range strings.Lines(string(out)) {
-					if f := strings.Fields(line); strings.HasPrefix(line, "-\t") && len(f) == 3 && !strings.Contains(line, "// indirect") && !strings.Contains(line, "h1:") {
+					// "-	path v1" in a block, or "-require path v1".
+					f := strings.Fields(strings.Replace(line, "-require", "-", 1))
+					if strings.HasPrefix(line, "-") && len(f) == 3 && f[0] == "-" && !strings.Contains(line, "h1:") {
 						direct = append(direct, f[1])
 					}
 				}

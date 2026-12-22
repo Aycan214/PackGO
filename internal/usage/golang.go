@@ -68,7 +68,7 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 			continue
 		}
 		src, err := t.Read(f.Path)
-		if err != nil || !buildable(src) {
+		if err != nil || !Buildable(src) {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -152,9 +152,9 @@ func moduleOf(spec string, uses map[string]*Use) *Use {
 	return nil
 }
 
-// buildable evaluates the //go:build line the way go mod tidy does: every tag
+// Buildable evaluates the //go:build line the way go mod tidy does: every tag
 // may be set or not, except "ignore", which never is.
-func buildable(src []byte) bool {
+func Buildable(src []byte) bool {
 	for line := range strings.Lines(string(src)) {
 		text := strings.TrimSpace(line)
 		if constraint.IsGoBuild(text) {

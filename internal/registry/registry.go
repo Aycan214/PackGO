@@ -46,8 +46,10 @@ type NPMVersion struct {
 	Peers         []string `json:"peers,omitempty"`
 	OptionalPeers []string `json:"optional_peers,omitempty"`
 	Node          string   `json:"node,omitempty"` // engines.node
-	License       string   `json:"license,omitempty"`
-	Repo          string   `json:"repo,omitempty"` // "github.com/owner/name"
+	// Deps are its dependencies with their ranges.
+	Deps    map[string]string `json:"deps,omitempty"`
+	License string            `json:"license,omitempty"`
+	Repo    string            `json:"repo,omitempty"` // "github.com/owner/name"
 }
 
 type npmAnswer struct {
@@ -57,6 +59,7 @@ type npmAnswer struct {
 	Scripts    map[string]any                     `json:"scripts"`
 	Bin        json.RawMessage                    `json:"bin"`
 	Peers      map[string]any                     `json:"peerDependencies"`
+	Deps       map[string]any                     `json:"dependencies"`
 	PeersMeta  map[string]struct{ Optional bool } `json:"peerDependenciesMeta"`
 	Engines    json.RawMessage                    `json:"engines"`
 	License    json.RawMessage                    `json:"license"`
@@ -110,6 +113,14 @@ func reduceNPM(data []byte) ([]byte, error) {
 			v.OptionalPeers = append(v.OptionalPeers, p)
 		} else {
 			v.Peers = append(v.Peers, p)
+		}
+	}
+	for name, rng := range a.Deps {
+		if r, ok := rng.(string); ok {
+			if v.Deps == nil {
+				v.Deps = map[string]string{}
+			}
+			v.Deps[name] = r
 		}
 	}
 	slices.Sort(v.Bin)

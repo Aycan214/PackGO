@@ -1,0 +1,546 @@
+// Package audit runs a whole check: read the project, ask the services, apply
+// the rules and make the plan.
+package audit
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Aycan214/packgo/internal/deps"
+	"github.com/Aycan214/packgo/internal/facts"
+	"github.com/Aycan214/packgo/internal/httpx"
+	"github.com/Aycan214/packgo/internal/i18n"
+	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/plan"
+	"github.com/Aycan214/packgo/internal/project"
+	"github.com/Aycan214/packgo/internal/reach"
+	"github.com/Aycan214/packgo/internal/rules"
+	"github.com/Aycan214/packgo/internal/scanner"
+	"github.com/Aycan214/packgo/internal/usage"
+)
+
+// Rules lists every rule, in category order.
+func Rules() []scanner.Rule { return rules.All() }
+
+// Options selects what to check.
+type Options struct {
+	Target     string
+	Only, Skip []string // categories or rule IDs
+	Offline    bool
+	Production bool
+	Cooldown   time.Duration // 0 means DefaultCooldown
+	Private    []string
+	Keep       []string
+	Allow      []string // licenses
+	Deny       []string
+	Now        time.Time
+	Client     *httpx.Client // nil makes one
+	// Progress is told what is being done, for people who wait.
+	Progress func(string)
+}
+
+// DefaultCooldown is how old a release should be. Most malicious ones are
+// found sooner.
+const DefaultCooldown = 3 * 24 * time.Hour
+
+// Select resolves --only and --skip to the rules that run. An unknown name is
+// an error, so a typo never turns a check off.
+func Select(only, skip []string) (map[string]bool, []scanner.Category, error) {
+	known := map[string]bool{}
+	for _, c := range scanner.AllCategories {
+		known[string(c)] = true
+	}
+	for _, r := range Rules() {
+		known[r.ID] = true
+	}
+	for _, name := range slices.Concat(only, skip) {
+		if !known[name] {
+			return nil, nil, fmt.Errorf("unknown check or rule %q (see packgo rules)", name)
+		}
+	}
+	on := map[string]bool{}
+	var cats []scanner.Category
+	for _, r := range Rules() {
+		cat := string(r.Category)
+		on[r.ID] = (len(only) == 0 || slices.Contains(only, cat) || slices.Contains(only, r.ID)) && !slices.Contains(skip, cat) && !slices.Contains(skip, r.ID)
+		if on[r.ID] && !slices.Contains(cats, r.Category) {
+			cats = append(cats, r.Category)
+		}
+	}
+	if len(cats) == 0 {
+		return nil, nil, errors.New("--only and --skip leave nothing to check")
+	}
+	return on, cats, nil
+}
+
+// Result is a report and what it was made from, for fix and why.
+type Result struct {
+	Report *scanner.Report
+	Input  *rules.Input
+	Tree   *project.Tree
+}
+
+// Run checks a project. The error is only set if there is nothing to report
+// about, for example because the folder doesn't exist.
+func Run(ctx context.Context, opts Options) (*Result, error) {
+	on, cats, err := Select(opts.Only, opts.Skip)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Now.IsZero() {
+		opts.Now = time.Now()
+	}
+	say := opts.Progress
+	if say == nil {
+		say = func(string) {}
+	}
+	rep := &scanner.Report{Target: opts.Target, StartedAt: time.Now(), Rules: Rules(), Offline: opts.Offline,
+		Coverage: scanner.Coverage{Manifests: []string{}, Lockfiles: []string{}, Unreadable: []scanner.Unreadable{}}}
+	res := &Result{Report: rep}
+	finish := func() (*Result, error) {
+		rep.Interrupted = ctx.Err() != nil
+		rep.FinishedAt = time.Now()
+		rep.Finish()
+		return res, nil
+	}
+
+	say(i18n.T("Reading the project"))
+	p, tree, err := project.Load(ctx, opts.Target)
+	if err != nil {
+		if ctx.Err() != nil {
+			return finish()
+		}
+		return nil, err
+	}
+	res.Tree = tree
+	in := &rules.Input{Project: p, Graph: deps.New(p), OwnLicense: ownLicense(p, tree),
+		Reach: map[*inventory.Manifest]*reach.Graph{}, GoVersions: map[*inventory.Manifest]rules.GoVersion{},
+		Options: rules.Options{Cooldown: cmp.Or(opts.Cooldown, DefaultCooldown), Now: opts.Now, Keep: opts.Keep, LicenseAllow: opts.Allow, LicenseDeny: opts.Deny, Production: opts.Production}}
+	res.Input = in
+	cover(rep, p)
+	if len(p.Manifests) == 0 {
+		return finish()
+	}
+
+	h := opts.Client
+	if h == nil {
+		h = httpx.New(httpx.Options{Offline: opts.Offline})
+	}
+	say(i18n.Tf("Looking up %d packages", rep.Coverage.Packages))
+	if in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline}); err != nil {
+		return finish()
+	}
+	enrich(p, in.Facts)
+
+	say(i18n.T("Reading the source code"))
+	var wg sync.WaitGroup
+	var err1, err2 error
+	wg.Go(func() {
+		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(in.Facts)})
+	})
+	wg.Go(func() {
+		if in.Go, err2 = usage.AnalyzeGo(ctx, p, tree); err2 == nil {
+			err2 = goDetails(ctx, in, tree, opts.Offline)
+		}
+	})
+	wg.Wait()
+	if err1 != nil || err2 != nil {
+		return finish()
+	}
+	for _, u := range in.NPM {
+		rep.Coverage.SourceFiles += u.Sources
+	}
+	for _, u := range in.Go {
+		rep.Coverage.SourceFiles += u.Sources
+	}
+
+	say(i18n.T("Judging what was found"))
+	for _, f := range rules.Run(in) {
+		if on[f.RuleID] {
+			rep.Findings = append(rep.Findings, f)
+		}
+	}
+	rep.Plan = plan.Build(ctx, in, rep.Findings)
+	rep.Packages = list(in, rep.Findings)
+	rep.Checks = checks(in, cats)
+	coverPrivate(rep, in)
+	for _, s := range h.Stats() {
+		src := scanner.Source{Name: s.Name, URL: "https://" + s.Host, Requests: s.Requests, Cached: s.Cached}
+		if s.Err != nil {
+			src.Error = s.Err.Error()
+		}
+		rep.Sources = append(rep.Sources, src)
+	}
+	slices.SortFunc(rep.Sources, func(a, b scanner.Source) int { return cmp.Compare(a.Name, b.Name) })
+	return finish()
+}
+
+func cover(rep *scanner.Report, p *inventory.Project) {
+	c := &rep.Coverage
+	direct := map[string]bool{}
+	for _, m := range p.Manifests {
+		c.Manifests = append(c.Manifests, m.Path)
+		if m.Problem != "" {
+			c.Unreadable = append(c.Unreadable, scanner.Unreadable{Path: m.Path, Reason: m.Problem})
+		}
+		for _, d := range m.Deps {
+			if d.Group != inventory.Indirect {
+				direct[string(m.Ecosystem)+" "+d.Real] = true
+			}
+		}
+	}
+	for _, l := range p.Locks {
+		if !slices.Contains(c.Manifests, l.Path) {
+			c.Lockfiles = append(c.Lockfiles, l.Path)
+		}
+		if l.Problem != "" {
+			c.Unreadable = append(c.Unreadable, scanner.Unreadable{Path: l.Path, Reason: l.Problem, Fix: l.Fix})
+		}
+	}
+	seen := map[string]bool{}
+	for _, pkg := range p.Packages("") {
+		if pkg.Source != inventory.FromProject {
+			seen[string(pkg.Ecosystem)+" "+pkg.ID()] = true
+		}
+	}
+	c.Direct, c.Packages = len(direct), len(seen)
+	c.Examples = p.Skipped
+}
+
+func coverPrivate(rep *scanner.Report, in *rules.Input) {
+	c := &rep.Coverage
+	names := map[string]string{}
+	for pkg, why := range in.Facts.Private {
+		if why != facts.WhySource && why != facts.WhyOwn {
+			names[pkg.Name] = why
+		}
+	}
+	for name, why := range in.Facts.PrivateNames {
+		if why != facts.WhySource && why != facts.WhyOwn {
+			names[name] = why
+		}
+	}
+	for name, why := range names {
+		c.Private = append(c.Private, scanner.Clean(name)+": "+i18n.T(why))
+	}
+	slices.Sort(c.Private)
+	if in.Facts.Errors[facts.Dates] == nil {
+		seen := map[string]bool{}
+		for _, pkg := range in.Project.Packages("") {
+			_, private := in.Facts.Private[pkg]
+			if i, ok := in.Facts.Infos[facts.Key(pkg)]; !private && ok && !i.Known && in.Facts.NPM[pkg.ID()] == nil && !seen[pkg.ID()] {
+				seen[pkg.ID()] = true
+				c.NotFound = append(c.NotFound, scanner.Clean(pkg.ID()))
+			}
+		}
+	}
+}
+
+// enrich copies what only the registry knows into the inventory: some lock
+// files leave out the peer dependencies.
+func enrich(p *inventory.Project, f *facts.Facts) {
+	for _, pkg := range p.Packages(inventory.NPM) {
+		v := f.NPM[pkg.ID()]
+		if v == nil {
+			continue
+		}
+		if len(pkg.Peers)+len(pkg.OptionalPeers) == 0 {
+			pkg.Peers, pkg.OptionalPeers = v.Peers, v.OptionalPeers
+		}
+		if len(pkg.Bin) == 0 {
+			pkg.Bin = v.Bin
+		}
+	}
+}
+
+func bins(f *facts.Facts) func(*inventory.Package) ([]string, bool) {
+	return func(pkg *inventory.Package) ([]string, bool) {
+		if v := f.NPM[pkg.ID()]; v != nil {
+			return v.Bin, true
+		}
+		return nil, false
+	}
+}
+
+// goDetails builds the import graph of modules that have vulnerabilities, and
+// looks up the Go version.
+func goDetails(ctx context.Context, in *rules.Input, tree *project.Tree, offline bool) error {
+	for _, m := range in.Project.Manifests {
+		u := in.Go[m]
+		if u == nil {
+			continue
+		}
+		v := goVersion(m, tree)
+		if v.Version != "" {
+			ask := v.Version
+			if strings.Count(ask, ".") == 1 {
+				// Without a patch number the newest patch is installed. What
+				// even that one has was only fixed in a later minor version.
+				ask += ".999"
+			}
+			vulns, err := in.Facts.GoVersion(ctx, ask)
+			if err != nil {
+				if in.Facts.Errors[facts.Vulns] == nil {
+					in.Facts.Errors[facts.Vulns] = err
+				}
+			}
+			v.Vulns = vulns
+			in.GoVersions[m] = v
+		}
+		wanted := len(v.Vulns) > 0
+		for _, d := range m.Deps {
+			wanted = wanted || d.Package != nil && len(in.Facts.Vulns[facts.Query(d.Package)]) > 0
+		}
+		if !wanted {
+			continue
+		}
+		g, err := reach.Build(ctx, in.Project.Root, m, u)
+		if err != nil {
+			return err
+		}
+		in.Reach[m] = g
+	}
+	return ctx.Err()
+}
+
+var (
+	dockerGo  = regexp.MustCompile(`(?im)^\s*FROM\s+(?:--platform=\S+\s+)?(?:docker\.io/)?(?:library/)?golang:(\d+\.\d+(?:\.\d+)?)`)
+	setupFile = regexp.MustCompile(`(?m)^\s*go-version-file:\s*['"]?([^'"\s#]+)`)
+)
+
+// goVersion finds the Go release a module is really built with. go.mod only
+// names the oldest one that may be used, unless the CI reads it from there; a
+// Dockerfile names the one that builds the image.
+func goVersion(m *inventory.Manifest, tree *project.Tree) rules.GoVersion {
+	v := rules.GoVersion{Version: cmp.Or(m.Go.Toolchain, m.Go.GoVersion), At: scanner.Place{File: m.Path, Line: m.Go.GoLine}}
+	if v.Version == "" || v.Version == "default" || !goRelease.MatchString(v.Version) {
+		return rules.GoVersion{}
+	}
+	for _, f := range tree.Files {
+		name := f.Path[strings.LastIndexByte(f.Path, '/')+1:]
+		docker := strings.HasPrefix(name, "Dockerfile") || strings.HasPrefix(name, "Containerfile") || strings.HasSuffix(name, ".Dockerfile")
+		workflow := strings.HasPrefix(f.Path, ".github/workflows/")
+		if !docker && !workflow || docker && m.Dir != "" && !strings.HasPrefix(f.Path, m.Dir+"/") {
+			continue
+		}
+		data, err := tree.Read(f.Path)
+		if err != nil {
+			continue
+		}
+		if docker {
+			if x := dockerGo.FindSubmatchIndex(data); x != nil {
+				version := string(data[x[2]:x[3]])
+				if newer(version, v.Version) {
+					v.Version, v.At = version, scanner.Place{File: f.Path, Line: 1 + strings.Count(string(data[:x[2]]), "\n")}
+				}
+				v.Exact = true
+			}
+			continue
+		}
+		if x := setupFile.FindSubmatch(data); x != nil && strings.TrimPrefix(string(x[1]), "./") == m.Path {
+			v.Exact = true
+		}
+	}
+	return v
+}
+
+var goRelease = regexp.MustCompile(`^1\.\d+(\.\d+)?$`)
+
+func newer(a, b string) bool {
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(x), len(y)) {
+		// "1.22" means the newest patch of 1.22.
+		m, n := 999, 999
+		if i < len(x) {
+			m, _ = strconv.Atoi(x[i])
+		}
+		if i < len(y) {
+			n, _ = strconv.Atoi(y[i])
+		}
+		if m != n {
+			return m > n
+		}
+	}
+	return false
+}
+
+// ownLicense is the project's own license, as far as it is easy to tell.
+func ownLicense(p *inventory.Project, tree *project.Tree) string {
+	if data, err := tree.Read("package.json"); err == nil {
+		var m struct{ License string }
+		if json.Unmarshal(data, &m) == nil && m.License != "" {
+			return m.License
+		}
+	}
+	for _, name := range []string{"LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "LICENCE", "COPYING.md"} {
+		data, err := tree.Read(name)
+		if err != nil {
+			continue
+		}
+		head := strings.ToUpper(string(data[:min(len(data), 2000)]))
+		switch {
+		case strings.Contains(head, "GNU AFFERO GENERAL PUBLIC LICENSE"):
+			return "AGPL-3.0"
+		case strings.Contains(head, "GNU GENERAL PUBLIC LICENSE"):
+			return "GPL-3.0"
+		}
+	}
+	return "MIT"
+}
+
+// checks says for every category whether it could run. A category that could
+// not see everything makes the verdict incomplete.
+func checks(in *rules.Input, cats []scanner.Category) []scanner.CheckResult {
+	needs := map[scanner.Category][]facts.Purpose{
+		scanner.CategoryMalware: {facts.Vulns, facts.Versions},
+		scanner.CategoryVuln:    {facts.Vulns},
+		scanner.CategorySupply:  {facts.Versions, facts.Dates},
+		scanner.CategoryUpkeep:  {facts.Newest, facts.Dates},
+		scanner.CategoryLicense: {facts.Dates},
+	}
+	declared, locked, broken := 0, 0, 0
+	for _, m := range in.Project.Manifests {
+		for _, d := range m.Deps {
+			if d.Source == inventory.FromRegistry && d.Group != inventory.Peer {
+				declared++
+				if d.Package != nil {
+					locked++
+				}
+			}
+		}
+		if m.Problem != "" || m.Lock != nil && m.Lock.Problem != "" {
+			broken++
+		}
+	}
+	missing := map[string]bool{}
+	for _, g := range in.Reach {
+		for _, x := range g.Missing() {
+			missing[x] = true
+		}
+	}
+	var out []scanner.CheckResult
+	for _, c := range cats {
+		r := scanner.CheckResult{ID: string(c), Name: c.Name(), Category: c, Status: scanner.StatusOK}
+		var failed error
+		for _, need := range needs[c] {
+			if err := in.Facts.Errors[need]; err != nil && (failed == nil || errors.Is(failed, httpx.ErrOffline)) {
+				failed = err
+			}
+		}
+		switch {
+		case errors.Is(failed, httpx.ErrOffline):
+			r.Status, r.Note = scanner.StatusSkipped, i18n.T("needs the internet: run it once without --offline, then the answers are kept")
+		case failed != nil:
+			r.Status, r.Error = scanner.StatusError, scanner.Clean(failed.Error())
+			r.Note = i18n.T("a public service did not answer; try again in a few minutes")
+		case declared == 0 && broken == 0:
+			r.Status, r.Note = scanner.StatusNotApplicable, i18n.T("the project declares no packages")
+		case len(needs[c]) > 0 && locked == 0:
+			r.Status, r.Note = scanner.StatusSkipped, i18n.T("without a lock file nobody knows which versions are installed; create one and run it again")
+		case c == scanner.CategoryVuln && len(missing) > 0:
+			r.Note = i18n.Tf("the source code of %d Go module(s) is not on this computer, so PackGO can't tell for them whether the vulnerable code is used; go mod download fetches it", len(missing))
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// list describes the declared packages, for the package table.
+func list(in *rules.Input, findings []scanner.Finding) []scanner.Package {
+	verdicts := map[string]string{}
+	order := []string{"keep", "update", "check", "replace", "remove"}
+	set := func(k, v string) {
+		if slices.Index(order, v) > slices.Index(order, verdicts[k]) {
+			verdicts[k] = v
+		}
+	}
+	for _, f := range findings {
+		refs := f.Packages
+		if f.Package != nil {
+			refs = append([]scanner.PackageRef{*f.Package}, refs...)
+		}
+		for _, r := range refs {
+			k := r.Ecosystem + " " + r.Name
+			switch f.RuleID {
+			case "malware.known", "malware.removed-version", "malware.unknown-name":
+				set(k, "remove")
+			case "hygiene.unused", "hygiene.unused-dev":
+				if f.NeedsReview() {
+					set(k, "check")
+				} else {
+					set(k, "remove")
+				}
+			case "upkeep.deprecated", "upkeep.abandoned":
+				if r.Direct {
+					set(k, "replace")
+				}
+			case "vuln.known", "vuln.exploited", "upkeep.major-behind", "upkeep.behind", "upkeep.retracted":
+				if f.Severity > scanner.SeverityInfo || f.Category == scanner.CategoryUpkeep {
+					set(k, "update")
+				}
+			case "supply.untrusted-source", "supply.integrity-mismatch", "supply.provenance-lost", "supply.similar-name", "supply.git-dependency", "license.restrictive", "license.not-allowed":
+				set(k, "check")
+			}
+		}
+	}
+	var out []scanner.Package
+	for _, m := range in.Project.Manifests {
+		for _, d := range m.Deps {
+			if d.Group == inventory.Indirect || d.Source == inventory.FromProject {
+				continue
+			}
+			ref := scanner.PackageRef{Ecosystem: string(m.Ecosystem), Name: scanner.Clean(d.Real), Direct: true, Scope: "production"}
+			if d.Group == inventory.Dev {
+				ref.Scope = "development"
+			}
+			x := scanner.Package{PackageRef: ref, Manifest: m.Path}
+			if d.Package != nil {
+				x.Version = scanner.Clean(d.Package.Version)
+				x.License = scanner.Clean(in.License(d.Package))
+				if at := in.Facts.Infos[facts.Key(d.Package)].Published; !at.IsZero() {
+					x.Published = at.Format("2006-01-02")
+				}
+				x.Brings = len(in.Graph.Brings(in.Project, map[*inventory.Dependency]bool{d: true}))
+				if x.Brings > 0 {
+					x.Brings-- // without itself
+				}
+			}
+			x.PURL = rules.PURL(m.Ecosystem, d.Real, x.Version)
+			x.Latest, _ = in.Facts.Newest(m.Ecosystem, d.Real)
+			x.Decision = cmp.Or(verdicts[x.Ecosystem+" "+x.Name], "keep")
+			x.UsedBy = usedBy(in, m, d)
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func usedBy(in *rules.Input, m *inventory.Manifest, d *inventory.Dependency) []string {
+	var u *usage.Use
+	if r := in.NPM[m]; r != nil {
+		u = r.Uses[d.Name]
+	} else if g := in.Go[m]; g != nil {
+		u = g.Uses[d.Name]
+	}
+	if u == nil {
+		return nil
+	}
+	var out []string
+	for _, list := range [][]usage.Place{u.Code, u.Types, u.Other, u.Tests} {
+		for _, p := range list {
+			if s := scanner.Place(p).String(); len(out) < 5 && !slices.Contains(out, s) {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}

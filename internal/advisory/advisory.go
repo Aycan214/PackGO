@@ -262,8 +262,8 @@ func merge(q Query, list []*record) []*Vuln {
 	for i, a := range list {
 		for j := range i {
 			b := list[j]
-			// Two numbers of the same database are two vulnerabilities, also
-			// if a third record mixes them up.
+			// Two numbers of the same database are two vulnerabilities, unless
+			// a third record joins them.
 			if source(a.ID) == source(b.ID) || group[i] == group[j] {
 				continue
 			}
