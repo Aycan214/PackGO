@@ -247,6 +247,21 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 			direct[registry.Key{Eco: m.Ecosystem, Name: d.Real}] = true
 		}
 	}
+	// What is private stays private for whoever asks later, such as the plan.
+	f.Client.Held = map[registry.Key]bool{}
+	for pkg := range f.Private {
+		f.Client.Held[registry.Key{Eco: pkg.Ecosystem, Name: pkg.Name}] = true
+	}
+	for _, m := range p.Manifests {
+		for _, d := range m.Deps {
+			if f.PrivateNames[d.Real] != "" {
+				f.Client.Held[registry.Key{Eco: m.Ecosystem, Name: d.Real}] = true
+			}
+		}
+	}
+	for _, pkg := range asked { // the same name, from the public registry
+		delete(f.Client.Held, registry.Key{Eco: pkg.Ecosystem, Name: pkg.Name})
+	}
 
 	var wg sync.WaitGroup
 	wg.Go(func() { f.vulns(ctx, asked) })
@@ -286,6 +301,7 @@ func (f *Facts) GoVersion(ctx context.Context, version string) ([]*advisory.Vuln
 
 // Lookup asks for the vulnerabilities of further versions.
 func (f *Facts) Lookup(ctx context.Context, qs []advisory.Query) (map[advisory.Query][]*advisory.Vuln, error) {
+	qs = slices.DeleteFunc(slices.Clone(qs), func(q advisory.Query) bool { return f.Client.Held[registry.Key{Eco: q.Eco, Name: q.Name}] })
 	return (&advisory.Client{H: f.h}).Lookup(ctx, qs)
 }
 

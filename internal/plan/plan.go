@@ -11,6 +11,7 @@ import (
 	"github.com/Aycan214/packgo/internal/facts"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/registry"
 	"github.com/Aycan214/packgo/internal/rules"
 	"github.com/Aycan214/packgo/internal/scanner"
 	"github.com/Aycan214/packgo/internal/semver"
@@ -29,11 +30,14 @@ type planner struct {
 	behind  *scanner.Finding
 	moves   []*move
 	waiting []blocked
+	// What the registry said, for the steps that ask it again and again.
+	peerRanges map[string]map[string]string // by "name@version"
+	releases   map[string][]registry.Release
 }
 
 // Build makes the plan. The findings get their commands from it too.
 func Build(ctx context.Context, in *rules.Input, findings []scanner.Finding) []scanner.Step {
-	p := &planner{ctx: ctx, in: in, steps: map[string]*scanner.Step{}, byID: map[string][]*inventory.Package{}, leaving: map[*inventory.Package]string{}, weight: map[string]int{}}
+	p := &planner{ctx: ctx, in: in, steps: map[string]*scanner.Step{}, byID: map[string][]*inventory.Package{}, leaving: map[*inventory.Package]string{}, weight: map[string]int{}, peerRanges: map[string]map[string]string{}, releases: map[string][]registry.Release{}}
 	for _, pkg := range in.Project.Packages("") {
 		k := string(pkg.Ecosystem) + " " + pkg.ID()
 		p.byID[k] = append(p.byID[k], pkg)

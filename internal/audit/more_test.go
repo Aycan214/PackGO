@@ -70,18 +70,22 @@ func TestGoModuleInHiddenFolder(t *testing.T) {
 // happens.
 func TestPrivateNamesStay(t *testing.T) {
 	t.Setenv("GOPRIVATE", "git.secret.example/*")
-	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
+	// Two vulnerable packages, so that the plan looks for ways out: one that
+	// the project declares, one that only a private package brings along.
+	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}, "2.0.0": {}}, "right": {"1.0.0": {}, "2.0.0": {}}, "@secret-corp/ui": {"1.0.0": {Deps: map[string]string{"right": "^1.0.0"}}}},
+		Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Fixed: "2.0.0"}, {ID: "GHSA-2", Package: "right", Severity: "HIGH", Fixed: "2.0.0"}}}
 	pkg := `{"name": "@secret-corp/app", "private": true, "workspaces": ["packages/*"], "dependencies": {"left": "^1.0.0", "@secret-corp/ui": "^1.0.0", "secret-listed": "1.0.0", "secret-git": "git+ssh://git@git.secret.example/x.git", "@secret-reg/a": "1.0.0", "secret-tarball": "https://secret.example/a.tgz"}}`
 	files := map[string]string{
 		"package.json":                 pkg,
 		".npmrc":                       "@secret-reg:registry=https://npm.secret.example/\n//npm.secret.example/:_authToken=secret-token\n",
 		"packages/one/package.json":    `{"name": "secret-member", "private": true, "dependencies": {"secret-member-two": "*"}}`,
 		"packages/two/package.json":    `{"name": "secret-member-two", "private": true}`,
+		"index.js":                     "import 'left'\nimport '@secret-corp/ui'\n",
 		"packages/one/secret-index.js": "import 'secret-import'\nimport '@secret-corp/deep/x'\n",
 		"go.mod":                       "module git.secret.example/app\n\ngo 1.26.0\n\nrequire git.secret.example/lib v1.0.0\n",
 		"main.go":                      "package main\n\nimport _ \"git.secret.example/lib\"\nimport _ \"git.secret.example/undeclared\"\n",
 	}
-	lock := w.Lock(pkg, "left@1.0.0", "@secret-corp/ui@1.0.0", "secret-listed@1.0.0", "@secret-reg/a@1.0.0")
+	lock := w.Lock(pkg, "left@1.0.0", "right@1.0.0", "@secret-corp/ui@1.0.0", "secret-listed@1.0.0", "@secret-reg/a@1.0.0")
 	lock = strings.ReplaceAll(lock, "https://registry.npmjs.org/@secret-reg", "https://npm.secret.example/@secret-reg")
 	lock = strings.ReplaceAll(lock, "https://registry.npmjs.org/@secret-corp", "https://npm.secret.example/@secret-corp")
 	files["package-lock.json"] = lock
@@ -106,6 +110,9 @@ func TestPrivateNamesStay(t *testing.T) {
 			}
 			if len(res.Report.Findings) == 0 {
 				t.Error("nothing found")
+			}
+			if name == "lock file" && !slices.ContainsFunc(res.Report.Plan, func(s scanner.Step) bool { return strings.Contains(s.Command, "left@") }) {
+				t.Errorf("no way out for left: %+v", res.Report.Plan)
 			}
 		})
 	}

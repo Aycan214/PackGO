@@ -305,8 +305,8 @@ func (p *planner) upgrades() {
 }
 
 func (p *planner) released(name, version string) bool {
-	list, err := p.in.Facts.Client.Releases(p.ctx, inventory.NPM, name)
-	return err == nil && slices.ContainsFunc(list, func(r registry.Release) bool { return r.Version == version })
+	p.askReleases([]string{name})
+	return slices.ContainsFunc(p.releases[name], func(r registry.Release) bool { return r.Version == version })
 }
 
 func (p *planner) upgradeStep(units []*unit, note string) {

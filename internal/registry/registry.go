@@ -31,7 +31,19 @@ const (
 )
 
 // Client asks the services.
-type Client struct{ H *httpx.Client }
+type Client struct {
+	H *httpx.Client
+	// Held are packages whose names must not leave the computer, without a
+	// version. Whoever asks for one gets ErrHeld, and nothing is sent.
+	Held map[Key]bool
+}
+
+// ErrHeld says that a package was not looked up because its name is private.
+var ErrHeld = errors.New("its name is private")
+
+func (c *Client) held(eco inventory.Ecosystem, name string) bool {
+	return c.Held[Key{Eco: eco, Name: name}]
+}
 
 // NPMVersion is what the npm registry says about one version.
 type NPMVersion struct {
@@ -192,6 +204,9 @@ func npmPath(name string) string {
 
 // NPMVersion fetches one version, or a tag such as "latest".
 func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVersion, error) {
+	if c.held(inventory.NPM, name) {
+		return nil, ErrHeld
+	}
 	if !ValidNPMName(name) || version == "" {
 		return nil, httpx.ErrNotFound
 	}
@@ -275,6 +290,9 @@ func reducePackage(data []byte) ([]byte, error) {
 
 // NPMPackage fetches all versions of a package, for choosing one.
 func (c *Client) NPMPackage(ctx context.Context, name string) (*NPMPackage, error) {
+	if c.held(inventory.NPM, name) {
+		return nil, ErrHeld
+	}
 	if !ValidNPMName(name) {
 		return nil, httpx.ErrNotFound
 	}
@@ -314,6 +332,9 @@ func system(eco inventory.Ecosystem) string {
 
 // Releases lists every version deps.dev knows, oldest first.
 func (c *Client) Releases(ctx context.Context, eco inventory.Ecosystem, name string) ([]Release, error) {
+	if c.held(eco, name) {
+		return nil, ErrHeld
+	}
 	var out []Release
 	err := c.H.GetJSON(ctx, httpx.Request{
 		URL: "https://api.deps.dev/v3alpha/systems/" + strings.ToLower(system(eco)) + "/packages/" + url.PathEscape(name), TTL: day,
@@ -358,7 +379,7 @@ const batch = 100
 
 // Infos asks for many versions at once.
 func (c *Client) Infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
-	keys = slices.Clone(keys)
+	keys = slices.DeleteFunc(slices.Clone(keys), func(k Key) bool { return c.held(k.Eco, k.Name) })
 	slices.SortFunc(keys, func(a, b Key) int {
 		return strings.Compare(string(a.Eco)+"\x00"+a.Name+"\x00"+a.Version, string(b.Eco)+"\x00"+b.Name+"\x00"+b.Version)
 	})
@@ -457,6 +478,9 @@ func (c *Client) infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
 // Tree returns every version that a fresh install of one npm package brings
 // today, itself included, by name.
 func (c *Client) Tree(ctx context.Context, name, version string) (map[string][]string, error) {
+	if c.held(inventory.NPM, name) {
+		return nil, ErrHeld
+	}
 	var out map[string][]string
 	err := c.H.GetJSON(ctx, httpx.Request{
 		URL: "https://api.deps.dev/v3alpha/systems/npm/packages/" + url.PathEscape(name) + "/versions/" + url.PathEscape(version) + ":dependencies", TTL: day,
@@ -567,6 +591,9 @@ func (c *Client) Repos(ctx context.Context, ids []string) (map[string]Repo, erro
 
 // Downloads returns last week's downloads of an npm package.
 func (c *Client) Downloads(ctx context.Context, name string) (int, error) {
+	if c.held(inventory.NPM, name) {
+		return 0, ErrHeld
+	}
 	var a struct{ Downloads int }
 	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.npmjs.org/downloads/point/last-week/" + url.PathEscape(name), TTL: 7 * day}, &a)
 	return a.Downloads, err
@@ -592,6 +619,9 @@ const proxy = "https://proxy.golang.org/"
 // GoModule fetches the newest version of a module and what its go.mod says
 // about older ones.
 func (c *Client) GoModule(ctx context.Context, path string) (*GoModule, error) {
+	if c.held(inventory.Go, path) {
+		return nil, ErrHeld
+	}
 	esc, err := module.EscapePath(path)
 	if err != nil {
 		return nil, httpx.ErrNotFound
@@ -641,6 +671,9 @@ func (c *Client) GoModule(ctx context.Context, path string) (*GoModule, error) {
 
 // GoMod fetches the go.mod of a version, which never changes.
 func (c *Client) GoMod(ctx context.Context, m module.Version) ([]byte, error) {
+	if c.held(inventory.Go, m.Path) {
+		return nil, ErrHeld
+	}
 	p, err := module.EscapePath(m.Path)
 	if err != nil {
 		return nil, httpx.ErrNotFound
@@ -655,6 +688,9 @@ func (c *Client) GoMod(ctx context.Context, m module.Version) ([]byte, error) {
 // GoNextMajor finds the newest major version of a module, which has a path of
 // its own. It returns "" if there is no newer one.
 func (c *Client) GoNextMajor(ctx context.Context, path string) (newPath, version string, err error) {
+	if c.held(inventory.Go, path) {
+		return "", "", ErrHeld
+	}
 	prefix, major, ok := module.SplitPathVersion(path)
 	if !ok || strings.HasPrefix(path, "gopkg.in/") {
 		return "", "", nil

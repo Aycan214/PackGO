@@ -62,7 +62,7 @@ type Client struct {
 	offline bool
 	dir     string // "" for no cache
 	http    *http.Client
-	slots   chan struct{}
+	slots   map[string]chan struct{} // by host
 	now     func() time.Time
 	pause   time.Duration // before the second try
 
@@ -85,7 +85,16 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-const parallel = 32
+const parallel = 64
+
+// atOnce limits the open requests to one service. The npm registry serves
+// every install in the world, and package managers ask it as much at once.
+func atOnce(host string) int {
+	if host == "registry.npmjs.org" {
+		return parallel
+	}
+	return parallel / 2
+}
 
 // New creates a client.
 func New(o Options) *Client {
@@ -111,7 +120,10 @@ func New(o Options) *Client {
 		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
+	for host := range hosts {
+		c.slots[host] = make(chan struct{}, atOnce(host))
+	}
 	c.http = &http.Client{Transport: rt, Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != "https" || req.URL.Host != via[0].URL.Host || len(via) > 3 {
 			return errRedirect
@@ -193,8 +205,8 @@ func (c *Client) Do(ctx context.Context, r Request) ([]byte, error) {
 		return nil, ErrOffline
 	}
 	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
+	case c.slots[u.Host] <- struct{}{}:
+		defer func() { <-c.slots[u.Host] }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}

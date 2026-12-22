@@ -5,8 +5,10 @@ import (
 	"strings"
 
 	"github.com/Aycan214/packgo/internal/facts"
+	"github.com/Aycan214/packgo/internal/httpx"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/registry"
 	"github.com/Aycan214/packgo/internal/semver"
 )
 
@@ -116,17 +118,56 @@ func (p *planner) peers(name, version string) map[string]string {
 	if v := p.in.Facts.NPM[name+"@"+version]; v != nil {
 		return v.PeerRanges
 	}
-	v, err := p.in.Facts.Client.NPMVersion(p.ctx, name, version)
-	if err != nil {
+	p.askPeers([]string{name + "@" + version})
+	return p.peerRanges[name+"@"+version]
+}
+
+// askPeers asks for the peers of several releases at the same time.
+func (p *planner) askPeers(ids []string) {
+	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		_, known := p.peerRanges[id]
+		return known || p.in.Facts.NPM[id] != nil
+	})
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	got := make([]map[string]string, len(ids))
+	_ = httpx.Each(p.ctx, len(ids), func(i int) error {
+		at := strings.LastIndexByte(ids[i], '@')
+		if v, err := p.in.Facts.Client.NPMVersion(p.ctx, ids[i][:at], ids[i][at+1:]); err == nil {
+			got[i] = v.PeerRanges
+		}
 		return nil
+	})
+	for i, id := range ids {
+		p.peerRanges[id] = got[i]
 	}
-	return v.PeerRanges
+}
+
+func (p *planner) askReleases(names []string) {
+	names = slices.DeleteFunc(slices.Clone(names), func(n string) bool { _, known := p.releases[n]; return known })
+	slices.Sort(names)
+	names = slices.Compact(names)
+	got := make([][]registry.Release, len(names))
+	_ = httpx.Each(p.ctx, len(names), func(i int) error {
+		got[i], _ = p.in.Facts.Client.Releases(p.ctx, inventory.NPM, names[i])
+		return nil
+	})
+	for i, n := range names {
+		p.releases[n] = got[i]
+	}
 }
 
 // clashes lists what the package manager would refuse. What doesn't fit today
 // either is none of the plan's business.
 func (p *planner) clashes(units []*unit) []clash {
 	var out []clash
+	var ids []string
+	for _, u := range units {
+		for _, name := range u.names() {
+			ids = append(ids, name+"@"+u.to)
+		}
+	}
+	p.askPeers(ids)
 	for _, u := range units {
 		for _, name := range u.names() {
 			ranges := p.peers(name, u.to)
@@ -160,16 +201,13 @@ func (p *planner) choices(u *unit) []string {
 	}
 	u.asked = true
 	names := u.names()
-	if slices.ContainsFunc(u.members, func(m *member) bool { _, private := p.in.Facts.Private[m.dep.Package]; return private }) {
+	if p.private(u) {
 		return nil
 	}
-	releases, err := p.in.Facts.Client.Releases(p.ctx, inventory.NPM, names[0])
-	if err != nil {
-		return nil
-	}
+	p.askReleases(names)
 	latest, _ := p.in.Facts.Newest(inventory.NPM, names[0])
 	best := map[uint64]string{}
-	for _, r := range releases {
+	for _, r := range p.releases[names[0]] {
 		v, ok := semver.Parse(r.Version)
 		if !ok || facts.Prerelease(inventory.NPM, r.Version) || compare(r.Version, u.to) <= 0 || latest != "" && compare(r.Version, latest) > 0 {
 			continue
@@ -185,6 +223,33 @@ func (p *planner) choices(u *unit) []string {
 	}
 	slices.SortFunc(u.choices, compare)
 	return u.choices
+}
+
+func (p *planner) private(u *unit) bool {
+	return slices.ContainsFunc(u.members, func(m *member) bool { _, private := p.in.Facts.Private[m.dep.Package]; return private })
+}
+
+// prepare asks at the same time for all that settle wants to know about the
+// units that don't fit together yet.
+func (p *planner) prepare(open []clash) {
+	var units []*unit
+	var names, ids []string
+	for _, c := range open {
+		for _, u := range []*unit{c.with, c.by} {
+			if !u.asked && !slices.Contains(units, u) && !p.private(u) {
+				units, names = append(units, u), append(names, u.names()...)
+			}
+		}
+	}
+	p.askReleases(names)
+	for _, u := range units {
+		for _, v := range p.choices(u) {
+			for _, name := range u.names() {
+				ids = append(ids, name+"@"+v)
+			}
+		}
+	}
+	p.askPeers(ids)
 }
 
 // settle moves further packages, or moves some further, until the package
@@ -205,6 +270,7 @@ func (p *planner) settle(units []*unit) []clash {
 			return nil
 		}
 		seen[state()] = true
+		p.prepare(open)
 		var best *unit
 		var bestTo string
 		var bestOpen []clash

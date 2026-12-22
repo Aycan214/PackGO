@@ -8,6 +8,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Aycan214/packgo/internal/httpx"
 	"github.com/Aycan214/packgo/internal/inventory"
@@ -70,7 +71,7 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 			folders[m.Name] = m.Dir
 		}
 	}
-	forced := map[string]string{}
+	forced := overrides{}
 	if root.NPM != nil {
 		for _, o := range root.NPM.Overrides {
 			rng := o.Range
@@ -102,37 +103,13 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 			}})
 		}
 	}
+	if err := r.fetch(ctx, root, forced, level); err != nil {
+		return err
+	}
 	for len(level) > 0 {
-		var ask []string
-		for _, w := range level {
-			if _, ok := r.known[w.real]; !ok {
-				r.known[w.real] = nil
-				if r.x.why(inventory.NPM, w.real, false, root.Settings) == "" {
-					ask = append(ask, w.real)
-				}
-			}
-		}
-		got := make([]*registry.NPMPackage, len(ask))
-		err := httpx.Each(ctx, len(ask), func(i int) error {
-			var err error
-			if got[i], err = r.c.NPMPackage(ctx, ask[i]); errors.Is(err, httpx.ErrNotFound) {
-				return nil
-			}
-			return err
-		})
-		if err != nil {
-			return err
-		}
-		for i, name := range ask {
-			r.known[name] = got[i]
-		}
 		var next []want
 		for _, w := range level {
-			name, rng := w.real, w.rng
-			if o := forced[name]; o != "" && !strings.HasPrefix(o, "npm:") {
-				rng = o
-			}
-			rng = bare(rng)
+			name, rng := w.real, forced.of(w.real, w.rng)
 			if old := first[w.name]; old != nil && old.Name == name && (w.peer || fits(old.Version, rng)) {
 				w.take(old)
 				continue
@@ -167,6 +144,89 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 	}
 	p.Locks = append(p.Locks, l)
 	return nil
+}
+
+// overrides are the ranges that a project forces on a package.
+type overrides map[string]string
+
+func (o overrides) of(name, rng string) string {
+	if x := o[name]; x != "" && !strings.HasPrefix(x, "npm:") {
+		rng = x
+	}
+	return bare(rng)
+}
+
+// fetch asks the registry about every package that an install can bring. It
+// follows each answer at once instead of waiting for a whole level, because
+// some answers take a hundred times as long as others.
+func (r *resolver) fetch(ctx context.Context, root *inventory.Manifest, forced overrides, level []want) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		asked   int
+		seen    = map[[2]string]bool{}
+		waiting = map[string][]string{} // ranges, by the name whose answer is on its way
+		need    func(name, rng string)
+	)
+	follow := func(p *registry.NPMPackage, name, rng string) {
+		version := choose(p, rng)
+		if version == "" || seen[[2]string{name, "=" + version}] {
+			return
+		}
+		seen[[2]string{name, "=" + version}] = true
+		c := p.Versions[version]
+		for _, list := range []map[string]string{c.Deps, c.Optional, c.Peers} {
+			for n, rng := range list {
+				if real, src := npm.Classify(n, rng); src == inventory.FromRegistry {
+					need(real, forced.of(real, rng))
+				}
+			}
+		}
+	}
+	need = func(name, rng string) {
+		if seen[[2]string{name, rng}] {
+			return
+		}
+		seen[[2]string{name, rng}] = true
+		if p, ok := r.known[name]; ok {
+			follow(p, name, rng)
+			return
+		}
+		waiting[name] = append(waiting[name], rng)
+		if len(waiting[name]) > 1 {
+			return
+		}
+		if r.x.why(inventory.NPM, name, false, root.Settings) != "" {
+			r.known[name] = nil
+			return
+		}
+		if asked++; asked > maxWorkedOut {
+			stop(fmt.Errorf("%s asks for more than %d packages", root.Path, maxWorkedOut))
+			return
+		}
+		wg.Go(func() {
+			p, err := r.c.NPMPackage(ctx, name)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil && !errors.Is(err, httpx.ErrNotFound) {
+				stop(err)
+				return
+			}
+			r.known[name] = p
+			for _, rng := range waiting[name] {
+				follow(p, name, rng)
+			}
+		})
+	}
+	mu.Lock()
+	for _, w := range level {
+		need(w.real, forced.of(w.real, w.rng))
+	}
+	mu.Unlock()
+	wg.Wait()
+	return context.Cause(ctx)
 }
 
 func made(l *inventory.Lockfile, name, version string, c *registry.NPMChoice) *inventory.Package {
