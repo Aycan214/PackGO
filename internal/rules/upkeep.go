@@ -21,6 +21,16 @@ func compareGo(a, b string) int { return gosemver.Compare(a, b) }
 
 func (r *run) upkeep() {
 	var behind, transitive []scanner.PackageRef
+	majors, silent := map[*inventory.Manifest][]scanner.PackageRef{}, map[*inventory.Manifest][]scanner.PackageRef{}
+	place := map[*inventory.Manifest]scanner.Place{}
+	// Things that need no hurry are one finding per manifest.
+	collect := func(to map[*inventory.Manifest][]scanner.PackageRef, pkg *inventory.Package, detail string) {
+		ref := r.ref(pkg)
+		ref.Detail = detail
+		m := r.Graph.Direct(pkg)[0].Manifest
+		place[m] = scanner.Place{File: m.Path}
+		to[m] = append(to[m], ref)
+	}
 	var behindAt, transitiveAt scanner.Place
 	done := map[string]bool{} // one finding per name for what is about the name
 	for _, pkg := range r.packages() {
@@ -29,6 +39,11 @@ func (r *run) upkeep() {
 			if direct {
 				f := r.found("upkeep.deprecated", pkg)
 				f.Evidence = msg
+				if v := r.Facts.Latest[pkg.Name]; v != nil && pkg.Ecosystem == inventory.NPM && v.Deprecated == "" && Jump(pkg.Ecosystem, pkg.Version, v.Version) != "" {
+					// Only old versions are deprecated; the package lives.
+					f.Title = i18n.T("The author advises against this version") + ": " + f.Package.ID()
+					f.Remediation = i18n.Tf("Move to a newer version; the newest is %s.", v.Version)
+				}
 				r.add(f)
 			} else {
 				if len(transitive) == 0 {
@@ -64,12 +79,11 @@ func (r *run) upkeep() {
 		key := string(pkg.Ecosystem) + " " + pkg.Name
 		switch jump := Jump(pkg.Ecosystem, pkg.Version, latest); jump {
 		case "major":
-			f := r.found("upkeep.major-behind", pkg)
-			f.Evidence = i18n.Tf("the newest version is %s", latest)
+			detail := i18n.Tf("newest: %s", latest)
 			if !published.IsZero() {
-				f.Evidence = i18n.Tf("the newest version is %s of %s", latest, published.Format("2006-01-02"))
+				detail = i18n.Tf("newest: %s of %s", latest, published.Format("2006-01-02"))
 			}
-			r.add(f)
+			collect(majors, pkg, detail)
 		case "minor", "patch":
 			ref := r.ref(pkg)
 			ref.Detail = latest
@@ -79,16 +93,32 @@ func (r *run) upkeep() {
 			behind = append(behind, ref)
 		}
 		if major := r.Facts.Major[pkg.Name]; major.Path != "" && pkg.Ecosystem == inventory.Go {
-			f := r.found("upkeep.major-behind", pkg)
-			f.Evidence = i18n.Tf("the newest version is %s, with the import path %s", major.Version, major.Path)
-			r.add(f)
+			collect(majors, pkg, i18n.Tf("newest: %s, imported as %s", major.Version, major.Path))
 		}
 		if done[key] {
 			continue
 		}
 		done[key] = true
-		r.abandoned(pkg, latest, published)
+		if detail := r.abandoned(pkg, latest, published); detail != "" {
+			collect(silent, pkg, detail)
+		}
 		r.builtIn(pkg)
+	}
+	for _, m := range r.Project.Manifests {
+		if list := majors[m]; len(list) > 0 {
+			f := r.group("upkeep.major-behind", place[m], list, m.Dir)
+			f.Title = i18n.Tf("%d package(s) have a newer major version", len(list))
+			r.add(f)
+		}
+		if list := silent[m]; len(list) > 0 {
+			f := r.group("upkeep.abandoned", place[m], list, m.Dir, "silent")
+			f.Confidence = scanner.ConfidenceLikely
+			f.Title = i18n.Tf("%d package(s) without a release for more than three years", len(list))
+			f.Description = i18n.T("Their source repositories are silent too. A small package can simply be finished. But when somebody finds a vulnerability in one, probably nobody will fix it.")
+			f.Remediation = i18n.T("Nothing is urgent. When you work on the code that uses one of them, prefer a maintained package.")
+			adjust(&f, -1, i18n.T("a small package can also simply be finished"))
+			r.add(f)
+		}
 	}
 	if len(behind) > 0 {
 		for i := range behind {
@@ -146,31 +176,32 @@ func Jump(eco inventory.Ecosystem, from, to string) string {
 	return "patch"
 }
 
-func (r *run) abandoned(pkg *inventory.Package, latest string, published time.Time) {
+// abandoned reports packages whose repository is archived. For those that are
+// only silent it returns what is known.
+func (r *run) abandoned(pkg *inventory.Package, latest string, published time.Time) string {
 	if published.IsZero() || r.Options.Now.Sub(published) < facts.Stale || strings.HasPrefix(pkg.Name, "@types/") {
-		return
+		return ""
 	}
 	if r.deprecated(pkg) != "" {
-		return // said already, and by the author
+		return "" // said already, and by the author
 	}
 	if _, _, versioned := module.SplitPathVersion(pkg.Name); versioned && pkg.Ecosystem == inventory.Go && r.Facts.Major[pkg.Name].Path != "" {
-		return // an old major version; the new one is reported
+		return "" // an old major version; the new one is reported
 	}
 	id := r.Facts.Repo(pkg.Ecosystem, pkg.Name)
 	repo := r.Facts.Repos[id]
 	if !repo.Known || !repo.Archived && !repo.Quiet {
-		return
+		return ""
+	}
+	years := fmt.Sprintf("%.0f", r.Options.Now.Sub(published).Hours()/24/365)
+	if !repo.Archived {
+		return i18n.Tf("last release %s", published.Format("2006-01-02"))
 	}
 	f := r.found("upkeep.abandoned", pkg)
 	f.Confidence = scanner.ConfidenceLikely
-	years := fmt.Sprintf("%.0f", r.Options.Now.Sub(published).Hours()/24/365)
-	if repo.Archived {
-		f.Evidence = i18n.Tf("last release %s, %s years ago (%s); its repository %s is archived", published.Format("2006-01-02"), years, latest, id)
-	} else {
-		f.Evidence = i18n.Tf("last release %s, %s years ago (%s); no activity in %s for 90 days", published.Format("2006-01-02"), years, latest, id)
-		adjust(&f, -1, i18n.T("a small package can also simply be finished"))
-	}
+	f.Evidence = i18n.Tf("last release %s, %s years ago (%s); its repository %s is archived", published.Format("2006-01-02"), years, latest, id)
 	r.add(f)
+	return ""
 }
 
 func (r *run) builtIn(pkg *inventory.Package) {

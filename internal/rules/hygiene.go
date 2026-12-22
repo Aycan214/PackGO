@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -92,6 +93,9 @@ func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
 			f.Confidence = scanner.ConfidenceReview
 			f.Evidence += "; " + i18n.T(miss.Unsure)
 		}
+		if !miss.Shipped {
+			adjust(&f, -1, i18n.T("only build scripts and settings import it"))
+		}
 		for _, p := range miss.Places[1:] {
 			f.Places = append(f.Places, scanner.Place(p))
 		}
@@ -110,6 +114,11 @@ func (r *run) misplaced(m *inventory.Manifest, res *usage.Result, d *inventory.D
 	case d.Group == inventory.Dev && len(u.Code) > 0 && !slices.Contains(d.Also, inventory.Prod) && !slices.Contains(d.Also, inventory.Optional):
 		f := r.declared("hygiene.dev-in-production", m, d)
 		f.Confidence = scanner.ConfidenceLikely
+		if !m.NPM.PublishesCode && !startsWithNode(m) {
+			// Nothing says that the code runs without the development packages.
+			f.Confidence = scanner.ConfidenceReview
+			adjust(&f, -1, i18n.T("no start script runs the code, and the package is not published"))
+		}
 		f.Evidence = i18n.Tf("imported in %s", scanner.Place(u.Code[0]).String())
 		for _, p := range u.Code {
 			f.Places = append(f.Places, scanner.Place(p))
@@ -129,6 +138,15 @@ func (r *run) misplaced(m *inventory.Manifest, res *usage.Result, d *inventory.D
 		f.Fix = fixCommand(true, "%s", AddDev(m, d.Name, f.Package.Version))
 		r.add(f)
 	}
+}
+
+var nodeStart = regexp.MustCompile(`(^|[\s;&|])node\s`)
+
+// startsWithNode reports whether the project runs its own code in production.
+func startsWithNode(m *inventory.Manifest) bool {
+	return slices.ContainsFunc(m.NPM.Scripts, func(s inventory.Script) bool {
+		return (s.Name == "start" || strings.HasPrefix(s.Name, "start:prod") || s.Name == "serve" || s.Name == "server") && nodeStart.MatchString(s.Command)
+	})
 }
 
 func (r *run) goUsage(m *inventory.Manifest, g *usage.GoResult) {
@@ -270,6 +288,27 @@ func Upgrade(m *inventory.Manifest, d *inventory.Dependency, version string) str
 		return AddDev(m, d.Name, version)
 	}
 	return Add(m, d.Name, version)
+}
+
+// Upgrades are the commands that move several packages of a manifest at once.
+func Upgrades(m *inventory.Manifest, list []*inventory.Dependency, version string) []string {
+	var prod, dev []string
+	for _, d := range list {
+		s := spec(m, d.Name, version)
+		if d.Group == inventory.Dev {
+			dev = append(dev, s)
+		} else {
+			prod = append(prod, s)
+		}
+	}
+	var out []string
+	if len(prod) > 0 {
+		out = append(out, Add(m, strings.Join(prod, " "), ""))
+	}
+	if len(dev) > 0 {
+		out = append(out, AddDev(m, strings.Join(dev, " "), ""))
+	}
+	return out
 }
 
 // UpdateAll is the command that updates everything within its range.

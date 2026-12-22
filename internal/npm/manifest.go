@@ -154,6 +154,13 @@ func Classify(name, rng string) (real string, src inventory.Source) {
 		}
 		return name, inventory.FromRegistry
 	case has("patch:"):
+		// Yarn: "patch:name@npm%3A1.2.3#~/.yarn/patches/x.patch".
+		id, _, _ := strings.Cut(rng[len("patch:"):], "#")
+		if _, inner := splitID(id); inner != "" {
+			if inner, err := url.PathUnescape(inner); err == nil && strings.HasPrefix(inner, "npm:") {
+				return Classify(name, inner)
+			}
+		}
 		return name, inventory.FromRegistry
 	case has("file:", "link:", "portal:", "./", "../", "/", "~/", ".\\", "..\\") || rng == ".":
 		return name, inventory.FromPath

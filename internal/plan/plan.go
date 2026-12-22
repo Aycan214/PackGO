@@ -27,6 +27,8 @@ type planner struct {
 	weight  map[string]int
 	open    []*problem // vulnerabilities that need another version
 	behind  *scanner.Finding
+	moves   []*move
+	waiting []blocked
 }
 
 // Build makes the plan. The findings get their commands from it too.
@@ -41,14 +43,18 @@ func Build(ctx context.Context, in *rules.Input, findings []scanner.Finding) []s
 		p.finding(&findings[i])
 	}
 	p.vulns()
+	p.waits()
+	p.merge()
 	var out []scanner.Step
+	weights := map[string]int{}
 	for _, k := range p.order {
 		s := p.steps[k]
 		slices.Sort(s.Fixes)
 		s.Fixes = slices.Compact(s.Fixes)
 		out = append(out, *s)
+		weights[s.Action+s.Manifest+s.Package] = p.weight[k]
 	}
-	weight := func(s scanner.Step) int { return p.weight[key(s)] }
+	weight := func(s scanner.Step) int { return weights[s.Action+s.Manifest+s.Package] }
 	slices.SortStableFunc(out, func(a, b scanner.Step) int {
 		return cmp.Or(cmp.Compare(late(a), late(b)), cmp.Compare(b.Severity, a.Severity), cmp.Compare(weight(b), weight(a)), cmp.Compare(jumpSize(a.Jump), jumpSize(b.Jump)), cmp.Compare(a.Package, b.Package))
 	})
@@ -88,6 +94,79 @@ func (p *planner) add(s scanner.Step, f *scanner.Finding) *scanner.Step {
 		p.weight[k] += points[f.Severity]
 	}
 	return old
+}
+
+// merge turns "npm install a" and "npm install b" for the same reason into
+// one step, and the same step in several places of the project as well.
+func (p *planner) merge() {
+	p.join(func(s *scanner.Step) string {
+		if before, arg := cutLast(s.Command); (s.Action == "add" || s.Action == "move") && arg != "" {
+			return s.Action + "\x00" + s.Manifest + "\x00" + s.Why + "\x00" + before
+		}
+		return ""
+	}, func(into, s *scanner.Step) {
+		_, arg := cutLast(s.Command)
+		into.Command += " " + arg
+		into.Packages = append(into.Packages, s.Package)
+		into.To = ""
+	})
+	p.join(func(s *scanner.Step) string {
+		switch {
+		case s.Action == "upgrade" && s.Package == "Go":
+			return "go\x00" + s.To
+		case s.Action == "add":
+			return "add\x00" + s.Package + "\x00" + s.To
+		case s.Action == "relock":
+			return "relock\x00" + s.Why
+		}
+		return ""
+	}, func(into, s *scanner.Step) {
+		into.Command += "\n" + s.Command
+		if s.Action == "relock" {
+			into.Packages = append(into.Packages, s.Package)
+		}
+	})
+	for _, k := range p.order {
+		s := p.steps[k]
+		if len(s.Packages) < 2 || s.Action != "add" && s.Action != "move" && s.Action != "relock" {
+			continue
+		}
+		s.Package = shorten(s.Packages)
+		if s.Action == "add" {
+			s.Why = i18n.T("the code imports them, but they are not declared")
+		}
+	}
+}
+
+// join puts steps with the same key into the first of them.
+func (p *planner) join(same func(*scanner.Step) string, merge func(into, s *scanner.Step)) {
+	first := map[string]string{}
+	var order []string
+	for _, k := range p.order {
+		s := p.steps[k]
+		id := same(s)
+		if id == "" || first[id] == "" {
+			first[id] = k
+			order = append(order, k)
+			continue
+		}
+		into := p.steps[first[id]]
+		if len(into.Packages) == 0 && s.Package != into.Package {
+			into.Packages = []string{into.Package}
+		}
+		merge(into, s)
+		into.Severity = max(into.Severity, s.Severity)
+		into.Fixes = append(into.Fixes, s.Fixes...)
+		p.weight[first[id]] += p.weight[k]
+	}
+	p.order = order
+}
+
+func cutLast(command string) (before, arg string) {
+	if i := strings.LastIndexByte(command, ' '); i > 0 && !strings.Contains(command, "\n") {
+		return command[:i], command[i+1:]
+	}
+	return command, ""
 }
 
 // removals collects the unused packages: taking them out is one step per
@@ -268,6 +347,13 @@ func (p *planner) deprecated(f *scanner.Finding, pkgs []*inventory.Package) {
 		c := rules.Upgrade(at[0].Manifest, at[0].Dep, latest)
 		f.Fix = &scanner.Fix{Autofix: "review", Command: c}
 		p.add(scanner.Step{Action: "upgrade", Package: f.Package.Name, From: f.Package.Version, To: latest, Jump: jump, Manifest: at[0].Manifest.Path, Command: c, Why: i18n.T("the author gave this version up")}, f)
+		return
+	}
+	if strings.HasPrefix(f.Package.Name, "@types/") && strings.Contains(f.Evidence, "stub types") {
+		// The package brings its own types today.
+		c := rules.Remove(at[0].Manifest, at[0].Dep.Name)
+		f.Fix = &scanner.Fix{Autofix: "review", Command: c}
+		p.add(scanner.Step{Action: "remove", Package: at[0].Dep.Name, From: f.Package.Version, Manifest: at[0].Manifest.Path, Command: c, Why: i18n.T("the package itself brings its types along now")}, f)
 		return
 	}
 	p.add(scanner.Step{Action: "replace", Package: f.Package.Name, From: f.Package.Version, Manifest: at[0].Manifest.Path, Why: f.Evidence}, f)

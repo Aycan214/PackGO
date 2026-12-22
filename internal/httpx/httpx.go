@@ -67,7 +67,8 @@ type Client struct {
 // Options configure a Client.
 type Options struct {
 	Offline bool
-	// Dir is the cache folder; "" picks the user's cache folder.
+	// Dir is the cache folder; "" picks PACKGO_CACHE_DIR or the user's cache
+	// folder, and "off" keeps nothing.
 	Dir string
 	// Transport replaces the network in tests.
 	Transport http.RoundTripper
@@ -79,6 +80,11 @@ const parallel = 24
 func New(o Options) *Client {
 	dir := o.Dir
 	if dir == "" {
+		dir = os.Getenv("PACKGO_CACHE_DIR")
+	}
+	if dir == "off" {
+		dir = ""
+	} else if dir == "" {
 		if d, err := os.UserCacheDir(); err == nil {
 			dir = filepath.Join(d, "packgo")
 		}

@@ -1,0 +1,207 @@
+package audit
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Aycan214/packgo/internal/scanner"
+	"github.com/Aycan214/packgo/internal/testnet"
+)
+
+func has(res *Result, text string) bool {
+	return slices.ContainsFunc(res.Report.Findings, func(f scanner.Finding) bool { return strings.Contains(describe(f), text) })
+}
+
+func TestGoModules(t *testing.T) {
+	w := &testnet.World{
+		Go: map[string]map[string]testnet.GoVersion{
+			"example.com/bad":   {"v1.0.0": {}, "v1.1.0": {}},
+			"example.com/taken": {"v1.0.0": {}, "v1.0.1": {Mod: "module example.com/taken\n\n// broken on Windows\nretract v1.0.0\n"}},
+			"example.com/idle":  {"v1.0.0": {}},
+			"example.com/gone":  {"v1.0.0": {}, "v1.0.1": {Mod: "// Deprecated: use example.com/new instead.\nmodule example.com/gone\n"}},
+			"example.com/two":   {"v1.0.0": {}},
+			"example.com/fork":  {"v1.0.0": {}},
+		},
+		Vulns: []testnet.Vuln{
+			{ID: "GO-2026-1", Go: true, Package: "example.com/bad", Fixed: "1.1.0", Summary: "Bad thing", Aliases: []string{"CVE-2026-1"}},
+			{ID: "GO-2026-2", Go: true, Package: "stdlib", Introduced: "1.26.0", Fixed: "1.26.3", Summary: "Slow parsing", Severity: "HIGH"},
+		},
+	}
+	files := map[string]string{
+		"go.mod":  "module example.com/app\n\ngo 1.26.0\n\nrequire (\n\texample.com/bad v1.0.0\n\texample.com/taken v1.0.0\n\texample.com/idle v1.0.0\n\texample.com/gone v1.0.0\n\texample.com/two v1.0.0 // indirect\n)\n\nreplace example.com/two => example.com/fork v1.0.0\n",
+		"go.sum":  "example.com/bad v1.0.0 h1:a=\n",
+		"main.go": "package main\n\nimport (\n\t_ \"example.com/bad\"\n\t_ \"example.com/taken\"\n\t_ \"example.com/gone/x\"\n)\n\nfunc main() {}\n",
+	}
+	res := check(t, w, files, nil)
+	for _, want := range []string{
+		"vuln.known ", "example.com/bad", "upkeep.retracted medium confirmed", "broken on Windows", "upkeep.deprecated medium confirmed", "use example.com/new",
+		"hygiene.unused medium confirmed | Unused package: example.com/idle", "supply.replaced-module",
+		"vuln.go-version info review", // go.mod only names the oldest version allowed
+	} {
+		if !has(res, want) {
+			t.Errorf("no %q in\n%s", want, all(res))
+		}
+	}
+	files["Dockerfile"] = "FROM golang:1.26.0-alpine\n"
+	if res := check(t, w, files, nil); !has(res, "vuln.go-version medium likely") && !has(res, "vuln.go-version high likely") {
+		t.Errorf("a Dockerfile proves the Go version:\n%s", all(res))
+	}
+	files["Dockerfile"] = "FROM golang:1.26.3\n"
+	if res := check(t, w, files, nil); has(res, "vuln.go-version") {
+		t.Errorf("the build uses a fixed Go version:\n%s", all(res))
+	}
+}
+
+// A go.mod in a hidden folder is found, so its Go files have to be read too.
+func TestGoModuleInHiddenFolder(t *testing.T) {
+	w := &testnet.World{Go: map[string]map[string]testnet.GoVersion{"example.com/a": {"v1.0.0": {}}}}
+	res := check(t, w, map[string]string{
+		"go.mod":              "module example.com/app\n\ngo 1.26.0\n",
+		".github/tool/go.mod": "module example.com/tool\n\ngo 1.26.0\n\nrequire example.com/a v1.0.0\n",
+		".github/tool/x.go":   "package main\n\nimport _ \"example.com/a\"\n",
+	}, nil)
+	if has(res, "hygiene.") {
+		t.Errorf("false alarm:\n%s", all(res))
+	}
+}
+
+// Names that are not public must not leave the computer, whatever else
+// happens.
+func TestPrivateNamesStay(t *testing.T) {
+	t.Setenv("GOPRIVATE", "git.secret.example/*")
+	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
+	pkg := `{"name": "@secret-corp/app", "private": true, "workspaces": ["packages/*"], "dependencies": {"left": "^1.0.0", "@secret-corp/ui": "^1.0.0", "secret-listed": "1.0.0", "secret-git": "git+ssh://git@git.secret.example/x.git", "@secret-reg/a": "1.0.0", "secret-tarball": "https://secret.example/a.tgz"}}`
+	files := map[string]string{
+		"package.json":                 pkg,
+		".npmrc":                       "@secret-reg:registry=https://npm.secret.example/\n//npm.secret.example/:_authToken=secret-token\n",
+		"packages/one/package.json":    `{"name": "secret-member", "private": true, "dependencies": {"secret-member-two": "*"}}`,
+		"packages/two/package.json":    `{"name": "secret-member-two", "private": true}`,
+		"packages/one/secret-index.js": "import 'secret-import'\nimport '@secret-corp/deep/x'\n",
+		"go.mod":                       "module git.secret.example/app\n\ngo 1.26.0\n\nrequire git.secret.example/lib v1.0.0\n",
+		"main.go":                      "package main\n\nimport _ \"git.secret.example/lib\"\nimport _ \"git.secret.example/undeclared\"\n",
+	}
+	lock := w.Lock(pkg, "left@1.0.0", "@secret-corp/ui@1.0.0", "secret-listed@1.0.0", "@secret-reg/a@1.0.0")
+	lock = strings.ReplaceAll(lock, "https://registry.npmjs.org/@secret-reg", "https://npm.secret.example/@secret-reg")
+	lock = strings.ReplaceAll(lock, "https://registry.npmjs.org/@secret-corp", "https://npm.secret.example/@secret-corp")
+	files["package-lock.json"] = lock
+	for name, change := range map[string]func(map[string]string){
+		"lock file":         func(map[string]string) {},
+		"without lock file": func(f map[string]string) { delete(f, "package-lock.json") },
+		"unreadable lock":   func(f map[string]string) { f["package-lock.json"] = "{" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := map[string]string{}
+			for k, v := range files {
+				f[k] = v
+			}
+			change(f)
+			w.Asked = nil
+			res := check(t, w, f, func(o *Options) { o.Private = []string{"secret-listed"} })
+			for _, q := range w.Leaked("secret") {
+				t.Errorf("sent out: %.300s", q)
+			}
+			if name == "lock file" && len(w.Leaked("left")) == 0 {
+				t.Error("public packages were not looked up")
+			}
+			if len(res.Report.Findings) == 0 {
+				t.Error("nothing found")
+			}
+		})
+	}
+}
+
+// If a service doesn't answer, the report says so and is not green.
+func TestServiceDown(t *testing.T) {
+	pkg := `{"name": "app", "dependencies": {"left": "^1.0.0"}}`
+	for _, host := range []string{"api.osv.dev", "api.deps.dev", "registry.npmjs.org"} {
+		w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}, Down: map[string]bool{host: true}}
+		res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "left@1.0.0"), "a.js": "import 'left'"}, nil)
+		if len(res.Report.Unavailable()) == 0 && len(res.Report.FailedChecks()) == 0 {
+			t.Errorf("%s doesn't answer, but every check says it ran", host)
+		}
+		for _, c := range append(res.Report.Unavailable(), res.Report.FailedChecks()...) {
+			if c.Note+c.Error == "" {
+				t.Errorf("%s: check %s gives no reason", host, c.Category)
+			}
+		}
+	}
+	w := &testnet.World{NPM: npm{"left": {"1.0.0": {}}}}
+	res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "left@1.0.0"), "a.js": "import 'left'"}, func(o *Options) { o.Offline, o.Client = true, nil; t.Setenv("PACKGO_CACHE_DIR", t.TempDir()) })
+	if len(res.Report.Unavailable()) == 0 {
+		t.Error("offline without a cache, but every check says it ran")
+	}
+}
+
+func step(res *Result, action, pkg string) *scanner.Step {
+	for i, s := range res.Report.Plan {
+		if s.Action == action && strings.Contains(s.Package, pkg) {
+			return &res.Report.Plan[i]
+		}
+	}
+	return nil
+}
+
+func steps(res *Result) string {
+	var out []string
+	for _, s := range res.Report.Plan {
+		out = append(out, s.Action+" "+s.Package+" "+s.From+" -> "+s.To+": "+s.Command+" | "+s.Why)
+	}
+	return strings.Join(out, "\n")
+}
+
+// The plan finds the smallest step that closes a vulnerability.
+func TestPlan(t *testing.T) {
+	deps := func(name, rng string) testnet.Version { return testnet.Version{Deps: map[string]string{name: rng}} }
+	bad := testnet.Vuln{ID: "GHSA-1", Package: "deep", Severity: "HIGH", Summary: "Bad thing", Fixed: "1.0.5"}
+	for _, c := range []struct {
+		name  string
+		world *testnet.World
+		pkg   string
+		lock  []string
+		want  string // action, package
+		cmd   string
+	}{
+		{"within the range", &testnet.World{NPM: npm{"top": {"1.0.0": deps("deep", "^1.0.0")}, "deep": {"1.0.0": {}, "1.0.5": {}}}},
+			`{"name": "app", "dependencies": {"top": "^1.0.0"}}`, []string{"top@1.0.0", "deep@1.0.0"}, "refresh package-lock.json", "npm update"},
+		{"parent has a release that takes the fix", &testnet.World{NPM: npm{"top": {"1.0.0": deps("deep", "1.0.0"), "2.0.0": deps("deep", "1.0.5"), "3.0.0": deps("deep", "1.0.5")}, "deep": {"1.0.0": {}, "1.0.5": {}}}},
+			`{"name": "app", "dependencies": {"top": "^1.0.0"}}`, []string{"top@1.0.0", "deep@1.0.0"}, "upgrade top", "npm install top@^3.0.0"},
+		{"nobody takes the fix", &testnet.World{NPM: npm{"top": {"1.0.0": deps("deep", "1.0.0")}, "deep": {"1.0.0": {}, "1.0.5": {}}}},
+			`{"name": "app", "dependencies": {"top": "^1.0.0"}}`, []string{"top@1.0.0", "deep@1.0.0"}, "override deep", `in package.json: "overrides": {"deep": "^1.0.5"}`},
+		{"declared, out of range", &testnet.World{NPM: npm{"deep": {"1.0.0": {}, "1.0.5": {}}}},
+			`{"name": "app", "dependencies": {"deep": "1.0.0"}}`, []string{"deep@1.0.0"}, "upgrade deep", "npm install deep@^1.0.5"},
+	} {
+		c.world.Vulns = []testnet.Vuln{bad}
+		res := check(t, c.world, map[string]string{"package.json": c.pkg, "package-lock.json": c.world.Lock(c.pkg, c.lock...), "a.js": "import 'top'; import 'deep'"}, func(o *Options) { o.Only = []string{"vuln"} })
+		action, pkg, _ := strings.Cut(c.want, " ")
+		if s := step(res, action, pkg); s == nil || !strings.HasPrefix(s.Command, c.cmd) || len(res.Report.Plan) != 1 {
+			t.Errorf("%s: want one step %q with %q, got\n%s", c.name, c.want, c.cmd, steps(res))
+		}
+	}
+
+	// Nothing to do but wait, and unused packages take their problems along.
+	w := &testnet.World{NPM: npm{"top": {"1.0.0": deps("deep", "1.0.0")}, "deep": {"1.0.0": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "deep", Severity: "HIGH", Summary: "Bad thing"}}}
+	pkg := `{"name": "app", "dependencies": {"top": "^1.0.0"}}`
+	files := map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "top@1.0.0", "deep@1.0.0"), "a.js": "import 'top'"}
+	if res := check(t, w, files, nil); step(res, "wait", "deep") == nil {
+		t.Errorf("no step to wait:\n%s", steps(res))
+	}
+	files["a.js"] = "import 'fs'"
+	res := check(t, w, files, nil)
+	if s := step(res, "remove", "top"); s == nil || s.Removes != 2 || len(s.Fixes) < 2 || step(res, "wait", "deep") != nil {
+		t.Errorf("removing top closes everything:\n%s", steps(res))
+	}
+}
+
+// Packages that are released together move together.
+func TestPlanKeepsFamiliesTogether(t *testing.T) {
+	v := func(dep string) map[string]testnet.Version {
+		return map[string]testnet.Version{"1.0.0": {Deps: map[string]string{"deep": "1.0.0"}}, "2.0.0": {Deps: map[string]string{"deep": "1.0.5"}}}
+	}
+	w := &testnet.World{NPM: npm{"@kit/core": v(""), "@kit/theme": v(""), "deep": {"1.0.0": {}, "1.0.5": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "deep", Severity: "HIGH", Summary: "Bad thing", Fixed: "1.0.5"}}}
+	pkg := `{"name": "app", "dependencies": {"@kit/core": "1.0.0", "@kit/theme": "1.0.0"}}`
+	res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "@kit/core@1.0.0", "@kit/theme@1.0.0", "deep@1.0.0"), "a.js": "import '@kit/core'; import '@kit/theme'"}, func(o *Options) { o.Only = []string{"vuln"} })
+	if len(res.Report.Plan) != 1 || res.Report.Plan[0].Command != "npm install @kit/core@^2.0.0 @kit/theme@^2.0.0" {
+		t.Errorf("want one step:\n%s", steps(res))
+	}
+}

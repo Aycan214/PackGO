@@ -1,9 +1,9 @@
 package plan
 
 import (
-	"cmp"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/Aycan214/packgo/internal/advisory"
@@ -11,6 +11,7 @@ import (
 	"github.com/Aycan214/packgo/internal/httpx"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/registry"
 	"github.com/Aycan214/packgo/internal/rules"
 	"github.com/Aycan214/packgo/internal/scanner"
 	"github.com/Aycan214/packgo/internal/semver"
@@ -52,7 +53,7 @@ func (p *planner) vulns() {
 		case x.pkgs[0].Ecosystem != inventory.Go:
 			npm = append(npm, x)
 		case x.safe == "" || x.f.Unfixed:
-			p.wait(x)
+			p.wait(x, i18n.T("no fixed version yet"), i18n.T("no fixed versions yet"))
 		default:
 			gomods = append(gomods, x)
 		}
@@ -61,8 +62,45 @@ func (p *planner) vulns() {
 	p.npmPackages(npm)
 }
 
-func (p *planner) wait(x *problem) {
-	p.add(scanner.Step{Action: "wait", Package: x.f.Package.Name, From: x.f.Package.Version, Manifest: x.f.URL, Why: i18n.T("no fixed version yet")}, x.f)
+// blocked says why nothing can be done about a vulnerability now. Those with
+// the same reason become one step.
+type blocked struct {
+	x         *problem
+	why, many string
+}
+
+func (p *planner) wait(x *problem, why, many string) {
+	p.waiting = append(p.waiting, blocked{x, why, many})
+}
+
+func (p *planner) waits() {
+	groups := map[string][]blocked{}
+	var order []string
+	for _, b := range p.waiting {
+		k := b.x.f.URL + "\x00" + b.many
+		if groups[k] == nil {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], b)
+	}
+	for _, k := range order {
+		g := groups[k]
+		x := g[0].x
+		s := scanner.Step{Action: "wait", Package: x.f.Package.Name, From: x.f.Package.Version, Manifest: x.f.URL, Why: g[0].why}
+		if len(g) > 1 {
+			var names []string
+			for _, b := range g {
+				if !slices.Contains(names, b.x.f.Package.Name) {
+					names = append(names, b.x.f.Package.Name)
+				}
+			}
+			slices.Sort(names)
+			s.Package, s.Packages, s.From, s.Why = shorten(names), names, "", g[0].many
+		}
+		for _, b := range g {
+			p.add(s, b.x.f)
+		}
+	}
 }
 
 // goModules moves the modules of one go.mod together.
@@ -207,25 +245,129 @@ func (p *planner) npmPackages(list []*problem) {
 	}
 	p.refresh(refreshed)
 	p.override(forced)
+	p.upgrades()
 }
 
-// upgrade is a step per manifest that declares the package.
+// move is a declared package that has to change its version.
+type move struct {
+	root     *root
+	manifest *inventory.Manifest
+	dep      *inventory.Dependency
+	to       string
+	closes   []*problem
+}
+
+// upgrade remembers that a root has to move, in every manifest that declares
+// it.
 func (p *planner) upgrade(r *root, x *problem, to string) {
-	own := r.pkg.Name == x.pkgs[0].Name
 	for _, d := range p.in.Graph.Direct(r.pkg) {
 		if d.Dep.Group == inventory.Peer {
 			continue
 		}
-		s := scanner.Step{Action: "upgrade", Package: d.Dep.Name, From: r.pkg.Version, To: to, Jump: rules.Jump(inventory.NPM, r.pkg.Version, to), Manifest: d.Manifest.Path, Command: rules.Upgrade(d.Manifest, d.Dep, to), Why: i18n.T("it brings vulnerable packages along that the new version doesn't need")}
-		if own {
-			s.Why = x.f.Evidence
+		i := slices.IndexFunc(p.moves, func(m *move) bool { return m.manifest == d.Manifest && m.dep == d.Dep })
+		if i < 0 {
+			i = len(p.moves)
+			p.moves = append(p.moves, &move{root: r, manifest: d.Manifest, dep: d.Dep, to: to})
 		}
-		old := p.add(s, x.f)
-		if own {
-			old.Why = s.Why // its own vulnerability is the better reason
+		m := p.moves[i]
+		if compare(to, m.to) > 0 {
+			m.to = to
 		}
-		if x.f.Fix == nil {
-			x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
+		if !slices.Contains(m.closes, x) {
+			m.closes = append(m.closes, x)
+		}
+	}
+}
+
+// family is what packages have in common that are released together, such as
+// @docusaurus/core and @docusaurus/theme-classic, or nx and @nx/js.
+func family(name string) string {
+	if scope, _, ok := strings.Cut(strings.TrimPrefix(name, "@"), "/"); ok {
+		return scope
+	}
+	return name
+}
+
+// upgrades turns the moves into steps: one for a package in several
+// manifests, and one for a family that has to stay on the same version.
+func (p *planner) upgrades() {
+	type group struct {
+		moves []*move
+		to    string
+	}
+	groups := map[string]*group{}
+	var order []string
+	for _, m := range p.moves {
+		k := m.root.pkg.Version + "\x00" + family(m.dep.Real)
+		if m.manifest.Lock != nil {
+			k += "\x00" + m.manifest.Lock.Path
+		}
+		if groups[k] == nil {
+			groups[k] = &group{}
+			order = append(order, k)
+		}
+		g := groups[k]
+		g.moves = append(g.moves, m)
+		if g.to == "" || compare(m.to, g.to) > 0 {
+			g.to = m.to
+		}
+	}
+	for _, k := range order {
+		g := groups[k]
+		// Not every package of a scope has the same version numbers.
+		if slices.ContainsFunc(g.moves, func(m *move) bool { return !p.released(m.root.pkg.Name, g.to) }) {
+			for _, m := range g.moves {
+				p.upgradeStep([]*move{m}, m.to)
+			}
+			continue
+		}
+		p.upgradeStep(g.moves, g.to)
+	}
+}
+
+func (p *planner) released(name, version string) bool {
+	list, err := p.in.Facts.Client.Releases(p.ctx, inventory.NPM, name)
+	return err == nil && slices.ContainsFunc(list, func(r registry.Release) bool { return r.Version == version })
+}
+
+func (p *planner) upgradeStep(moves []*move, to string) {
+	var names, commands []string
+	byManifest := map[*inventory.Manifest][]*inventory.Dependency{}
+	for _, m := range moves {
+		if !slices.Contains(names, m.dep.Name) {
+			names = append(names, m.dep.Name)
+		}
+		byManifest[m.manifest] = append(byManifest[m.manifest], m.dep)
+	}
+	for _, m := range p.in.Project.Manifests {
+		if list := byManifest[m]; len(list) > 0 {
+			commands = append(commands, rules.Upgrades(m, list, to)...)
+		}
+	}
+	slices.Sort(names)
+	from := moves[0].root.pkg.Version
+	s := scanner.Step{Action: "upgrade", Package: shorten(names), From: from, To: to, Jump: rules.Jump(inventory.NPM, from, to), Manifest: moves[0].manifest.Path, Command: strings.Join(commands, "\n")}
+	if len(names) > 1 {
+		s.Packages = names
+	}
+	var own *problem // its own worst vulnerability is the best reason
+	for _, m := range moves {
+		for _, x := range m.closes {
+			if x.pkgs[0].Name == m.root.pkg.Name && (own == nil || x.f.Severity > own.f.Severity) {
+				own = x
+			}
+		}
+	}
+	s.Why = i18n.T("it brings vulnerable packages along that the new version doesn't need")
+	if own != nil {
+		s.Why = own.f.Evidence
+	}
+	for _, m := range moves {
+		for _, x := range m.closes {
+			p.add(s, x.f)
+			if x.f.Fix == nil {
+				x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
+			}
 		}
 	}
 }
@@ -352,52 +494,101 @@ func (p *planner) refresh(list []*problem) {
 }
 
 // override forces versions where no release of the packages in between asks
-// for a fixed one.
+// for a fixed one. That only works within a major version: a package that was
+// made for glob 10 breaks with glob 14.
 func (p *planner) override(list []*problem) {
 	list = slices.DeleteFunc(list, func(x *problem) bool {
 		if x.safe == "" {
-			p.wait(x)
+			p.wait(x, i18n.T("no fixed version yet"), i18n.T("no fixed versions yet"))
 			return true
 		}
 		// npm refuses to override what the project declares itself.
-		i := slices.IndexFunc(x.roots, func(r *root) bool { return r.pkg.Name == x.pkgs[0].Name })
-		if i >= 0 {
+		if i := slices.IndexFunc(x.roots, func(r *root) bool { return r.pkg.Name == x.pkgs[0].Name }); i >= 0 {
 			p.upgrade(x.roots[i], x, x.safe)
+			return true
 		}
-		return i >= 0
+		if rules.Jump(inventory.NPM, x.pkgs[0].Version, x.safe) == "major" {
+			p.wait(x, i18n.Tf("only %s fixes it, a new major version that the packages in between don't accept yet", x.safe), i18n.T("only new major versions fix them, and the packages in between don't accept those yet"))
+			return true
+		}
+		return false
 	})
 	for _, l := range p.in.Project.Locks {
 		m := p.lockOwner(l)
-		to := map[string]string{}
+		entries := map[string]string{} // selector to version
+		var names []string
 		var fs []*problem
 		for _, x := range list {
-			if !slices.ContainsFunc(x.pkgs, func(pkg *inventory.Package) bool { return pkg.Lock == l }) {
+			if m == nil || !slices.ContainsFunc(x.pkgs, func(pkg *inventory.Package) bool { return pkg.Lock == l }) {
 				continue
 			}
-			name := x.pkgs[0].Name
-			if to[name] == "" || compare(x.safe, to[name]) > 0 {
-				to[name] = x.safe
+			keys := p.selectors(m, l, x)
+			if len(keys) == 0 {
+				p.wait(x, i18n.Tf("only %s fixes it, and %s can't force it for a single package", x.safe, rules.Manager(m)), i18n.Tf("%s can't force the fixed versions for single packages", rules.Manager(m)))
+				continue
 			}
+			for _, k := range keys {
+				if entries[k] == "" || compare(x.safe, entries[k]) > 0 {
+					entries[k] = x.safe
+				}
+			}
+			names = append(names, x.pkgs[0].Name)
 			fs = append(fs, x)
 		}
-		if len(fs) == 0 || m == nil {
+		if len(fs) == 0 {
 			continue
 		}
-		slices.SortStableFunc(fs, func(a, b *problem) int { return cmp.Compare(b.f.Severity, a.f.Severity) })
-		var names, lines []string
-		for name := range to {
-			names = append(names, name)
-		}
 		slices.Sort(names)
-		for _, name := range names {
-			lines = append(lines, `"`+name+`": "^`+to[name]+`"`)
+		names = slices.Compact(names)
+		var lines []string
+		for _, k := range slices.Sorted(maps.Keys(entries)) {
+			lines = append(lines, `"`+k+`": "^`+entries[k]+`"`)
 		}
-		s := scanner.Step{Action: "override", Package: shorten(names), Packages: names, Jump: "major", Manifest: m.Path, Command: rules.Override(m, strings.Join(lines, ", ")), Why: i18n.T("the packages in between still ask for the vulnerable version; test well, because they were not made for the new one")}
+		s := scanner.Step{Action: "override", Package: shorten(names), Packages: names, Jump: "minor", Manifest: m.Path, Command: rules.Override(m, strings.Join(lines, ", ")), Why: i18n.T("the packages in between ask for exactly the vulnerable version, so the fixed one has to be forced")}
 		for _, x := range fs {
 			p.add(s, x.f)
 			if x.f.Fix == nil {
-				x.f.Fix = &scanner.Fix{Autofix: "review", Command: rules.Override(m, `"`+x.pkgs[0].Name+`": "^`+x.safe+`"`)}
+				x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
 			}
 		}
 	}
+}
+
+// selectors are the keys that force a version only where the vulnerable one
+// is used. With another major version of the package in the project, its plain
+// name would change that one too.
+func (p *planner) selectors(m *inventory.Manifest, l *inventory.Lockfile, x *problem) []string {
+	name := x.pkgs[0].Name
+	single := true
+	for _, pkg := range l.Packages {
+		if pkg.Name == name && !fits(x.safe, "^"+pkg.Version) && rules.Jump(inventory.NPM, x.safe, pkg.Version) != "minor" && rules.Jump(inventory.NPM, x.safe, pkg.Version) != "patch" && pkg.Version != x.safe {
+			single = false
+		}
+	}
+	if single {
+		return []string{name}
+	}
+	v, _ := semver.Parse(x.pkgs[0].Version)
+	switch rules.Manager(m) {
+	case "npm", "pnpm":
+		if v.Major == 0 {
+			return []string{name + "@0." + strconv.FormatUint(v.Minor, 10)}
+		}
+		return []string{name + "@" + strconv.FormatUint(v.Major, 10)}
+	case "yarn":
+		var out []string
+		for _, pkg := range x.pkgs {
+			for _, up := range p.in.Graph.Parents(pkg) {
+				k := up.Package.Name + "/" + name // Yarn 1: under this parent
+				if strings.HasPrefix(l.Format, "berry") {
+					k = name + "@npm:" + strings.TrimPrefix(up.Edge.Range, "npm:")
+				}
+				if pkg.Lock == l && !slices.Contains(out, k) {
+					out = append(out, k)
+				}
+			}
+		}
+		return out
+	}
+	return nil
 }

@@ -298,7 +298,12 @@ func (b *builder) berry(data []byte, manifests []*inventory.Manifest) error {
 				}
 			}
 		case "patch":
+			// patch:name@npm%3A1.0.0#file: the patched package can have
+			// another name than the one it is installed as.
 			p.Source = inventory.FromRegistry
+			if inner, _ := splitID(rest); inner != "" && inner != rest {
+				p.Name = inner
+			}
 		case "file", "link", "portal":
 			for _, d := range descriptors {
 				local[d] = rest

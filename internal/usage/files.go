@@ -31,7 +31,7 @@ var (
 	// vagueDir are folders that hold helpers in one project and code that runs
 	// in production in the next: config/passport.js of an Express server.
 	// Their imports count as a use, but not as one of either kind.
-	vagueDir  = regexp.MustCompile(`(?i)(^|/)(scripts?|tools?|tasks|build|config|configs)/|(^|/)(src|lib|app|server|backend|api)/(.*/)?(testing|integration|perf|mocks|stories|fixtures?|bench|benchmarks?|specs?|test-utils)/`)
+	vagueDir  = regexp.MustCompile(`(?i)(^|/)(scripts?|tools?|tasks|build|config|configs)/|(^|/)(src|lib|app|server|backend|api)/(.*/)?(testing|integration|perf|mocks|stories|fixtures?|bench|benchmarks?|specs?|test-utils)/|(^|/)(examples?|samples?|demos?|docs|playgrounds?|website|performance)/`)
 	sourceDir = regexp.MustCompile(`(^|/)(src|lib)/`)
 	shellFile = regexp.MustCompile(`(?i)\.(sh|bash|zsh|fish|ps1|cmd|bat|mk)$|(^|/)(Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Procfile|Jenkinsfile|Vagrantfile|Rakefile|Taskfile)([._-][^/]*)?$|(^|/)\.(husky|github|circleci|gitlab|buildkite)/|(^|/)(\.gitlab-ci|\.travis|azure-pipelines|bitbucket-pipelines|cloudbuild|appveyor|\.pre-commit-config|lefthook|docker-compose|compose)[^/]*\.ya?ml$`)
 	// Files that list package names without using them.

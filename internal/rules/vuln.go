@@ -256,6 +256,7 @@ func (r *run) goVersions() {
 			// one that does is often newer.
 			f.Confidence = scanner.ConfidenceReview
 			f.Priority.Reasons = append(f.Priority.Reasons, i18n.T("go.mod only names the oldest Go version allowed; your builds may use a newer one"))
+			f.Severity, f.Priority.Final = scanner.SeverityInfo, scanner.SeverityInfo
 		}
 		if fixed != "" {
 			f.Remediation = i18n.Tf("Build with Go %s or newer: raise the go or toolchain line in go.mod, and the Go version in CI and in Dockerfiles.", fixed)

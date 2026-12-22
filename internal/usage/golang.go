@@ -52,7 +52,7 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 		}
 	}
 	for _, f := range t.Files {
-		if !strings.HasSuffix(f.Path, ".go") || !goSees(f.Path) {
+		if !strings.HasSuffix(f.Path, ".go") {
 			continue
 		}
 		if ctx.Err() != nil {
@@ -64,7 +64,9 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 				break
 			}
 		}
-		if r == nil {
+		// The module itself may lie in a folder that the go command would not
+		// look into from above, such as .github/tool.
+		if r == nil || !goSees(strings.TrimPrefix(strings.TrimPrefix(f.Path, r.Manifest.Dir), "/")) {
 			continue
 		}
 		src, err := t.Read(f.Path)
@@ -105,7 +107,8 @@ func AnalyzeGo(ctx context.Context, p *inventory.Project, t *project.Tree) (map[
 			}
 		}
 		for _, u := range r.Uses {
-			if u.Dep.Group == inventory.Prod && len(u.Code)+len(u.Tests)+len(u.Other) == 0 {
+			// A go.mod without Go files holds something else, such as Hugo themes.
+			if r.Sources > 0 && u.Dep.Group == inventory.Prod && len(u.Code)+len(u.Tests)+len(u.Other) == 0 {
 				u.Verdict = Unused
 			}
 		}

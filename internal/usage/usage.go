@@ -67,6 +67,8 @@ type Missing struct {
 	Locked *inventory.Package
 	// Unsure says why it may be something else than a package.
 	Unsure string
+	// Shipped: more than build scripts and settings import it.
+	Shipped bool
 }
 
 // Result is the usage of one manifest.
@@ -209,8 +211,13 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 			a.implied(r, tools)
 		}
 	}
-	for m, r := range a.results {
+	for _, r := range a.results {
 		a.decide(r)
+	}
+	if err := a.echoes(ctx); err != nil {
+		return nil, err
+	}
+	for m, r := range a.results {
 		for _, miss := range missing[m] {
 			r.Missing = append(r.Missing, *miss)
 		}
@@ -307,6 +314,11 @@ func (a *analysis) use(ms []*inventory.Manifest, name string) *Use {
 	return nil
 }
 
+// below is the path of a file inside the package it belongs to.
+func (a *analysis) below(m *inventory.Manifest, file string) string {
+	return strings.TrimPrefix(strings.TrimPrefix(file, m.Dir), "/")
+}
+
 func typesName(name string) string {
 	return "@types/" + strings.Replace(strings.TrimPrefix(name, "@"), "/", "__", 1)
 }
@@ -347,6 +359,10 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 		return
 	}
 	r := a.results[ms[0]]
+	if d := ms[0].Dir; d != "" && jsimports.Handles(s.file.Path) && (s.kind == kindConfig || s.kind == kindTest) {
+		// A package that lies in scripts/ or tests/ has production code too.
+		s.kind = classify(a.below(ms[0], s.file.Path))
+	}
 	support := s.kind == kindTest || s.kind == kindConfig || example
 	at := func(line int) Place { return Place{s.file.Path, line} }
 	if s.kind != kindData && s.kind != kindDocs && jsimports.Handles(s.file.Path) && !jsimports.IsStyle(s.file.Path) {
@@ -368,7 +384,7 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 			switch {
 			case i.Type || i.Kind == jsimports.Reference:
 				note(&u.Types, at(i.Line))
-			case support && vagueDir.MatchString(s.file.Path) && !testFile.MatchString(s.file.Path):
+			case i.Kind == jsimports.Style, vagueDir.MatchString(a.below(ms[0], s.file.Path)) && !testFile.MatchString(s.file.Path):
 				u.other(at(i.Line), "import")
 			case support || i.Kind == jsimports.Mock:
 				note(&u.Tests, at(i.Line))
@@ -380,10 +396,10 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 			found = true
 			note(&u.Types, at(i.Line))
 		}
-		if found || example || i.Kind == jsimports.Style || i.Kind == jsimports.Reference || i.Kind == jsimports.Mock || i.Kind == jsimports.Resolve || i.Type || jsimports.Builtin(i.Spec) || a.own[name] || s.kind == kindTest || s.kind == kindDocs || notShipped.MatchString(s.file.Path) {
+		if found || example || i.Kind == jsimports.Style || i.Kind == jsimports.Reference || i.Kind == jsimports.Mock || i.Kind == jsimports.Resolve || i.Type || jsimports.Builtin(i.Spec) || a.own[name] || s.kind == kindTest || s.kind == kindDocs || support && testDir.MatchString(s.file.Path) || notShipped.MatchString(s.file.Path) {
 			continue
 		}
-		a.missing(missing, ms, name, i, at(i.Line))
+		a.missing(missing, ms, name, at(i.Line), !support && !vagueDir.MatchString(a.below(ms[0], s.file.Path)))
 	}
 	for _, l := range s.code.Strings {
 		a.literal(ms, l.Text, at(l.Line), s.kind == kindConfig, s.file.Path)
@@ -578,9 +594,9 @@ func (a *analysis) commandsUnknown(d *inventory.Dependency) bool {
 	return true
 }
 
-func (a *analysis) missing(all map[*inventory.Manifest]map[string]*Missing, ms []*inventory.Manifest, name string, i jsimports.Import, p Place) {
+func (a *analysis) missing(all map[*inventory.Manifest]map[string]*Missing, ms []*inventory.Manifest, name string, p Place, shipped bool) {
 	first, _, _ := strings.Cut(name, "/")
-	if a.aliases[name] || a.aliases[first] {
+	if a.aliases[name] || a.aliases[first] || a.madeUp(ms, name) {
 		return
 	}
 	m := ms[0]
@@ -598,7 +614,22 @@ func (a *analysis) missing(all map[*inventory.Manifest]map[string]*Missing, ms [
 		}
 		all[m][name] = x
 	}
+	x.Shipped = x.Shipped || shipped
 	note(&x.Places, p)
+}
+
+// madeUp are modules that a framework creates while it builds.
+func (a *analysis) madeUp(ms []*inventory.Manifest, name string) bool {
+	scope, rest, _ := strings.Cut(name, "/")
+	switch scope {
+	case "@theme", "@theme-original", "@theme-init", "@site", "@generated":
+		return a.use(ms, "@docusaurus/core") != nil
+	case "@docusaurus":
+		return a.use(ms, "@docusaurus/core") != nil && (rest != strings.ToLower(rest) || rest == "router" || rest == "constants")
+	case "$app", "$env", "$lib", "$service-worker":
+		return true
+	}
+	return false
 }
 
 func (a *analysis) lockedFor(m *inventory.Manifest, name string) *inventory.Package {

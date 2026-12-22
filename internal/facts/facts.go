@@ -572,8 +572,14 @@ func (f *Facts) before(ctx context.Context, asked []*inventory.Package, now time
 		}
 		at := f.Infos[Key(pkg)].Published
 		var out []*registry.NPMVersion
+		newest := !slices.ContainsFunc(releases, func(r registry.Release) bool {
+			c, ok := semver.Compare(r.Version, pkg.Version)
+			return ok && c > 0 && r.Published.Before(at) && !prerelease(pkg.Ecosystem, r.Version)
+		})
 		for _, r := range slices.Backward(releases) {
-			if !r.Published.Before(at) || prerelease(pkg.Ecosystem, r.Version) {
+			// An older major version is often patched from another branch,
+			// without the CI job of the newest one.
+			if !r.Published.Before(at) || prerelease(pkg.Ecosystem, r.Version) || !newest && !sameMajor(r.Version, pkg.Version) {
 				continue
 			}
 			v, err := f.Client.NPMVersion(ctx, pkg.Name, r.Version)
@@ -589,6 +595,12 @@ func (f *Facts) before(ctx context.Context, asked []*inventory.Package, now time
 		f.mu.Unlock()
 		return nil
 	})
+}
+
+func sameMajor(a, b string) bool {
+	x, ok1 := semver.Parse(a)
+	y, ok2 := semver.Parse(b)
+	return ok1 && ok2 && x.Major == y.Major && (x.Major > 0 || x.Minor == y.Minor)
 }
 
 func (f *Facts) similar(ctx context.Context, direct map[registry.Key]bool) {

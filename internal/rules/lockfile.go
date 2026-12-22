@@ -136,6 +136,9 @@ func (r *run) loose(m *inventory.Manifest) {
 		}
 		_, rng := splitAlias(d.Range)
 		x, ok := semver.ParseRange(rng)
+		if strings.HasPrefix(d.Name, "@types/") {
+			continue // "*" is the convention there: whatever version the project has
+		}
 		if tag := rng == "latest" || rng == "next"; !tag && (!ok || !x.Any()) {
 			continue
 		}
