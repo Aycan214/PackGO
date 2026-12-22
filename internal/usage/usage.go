@@ -39,6 +39,13 @@ const (
 	Unclear
 )
 
+// Reasons to be here that are no use by the project itself.
+const (
+	LeansPeer     = "peer"     // on asks its user to install it
+	LeansOptional = "optional" // on can use it if it is there
+	LeansTypes    = "types"    // it holds the types of on
+)
+
 // Use is everything known about how a declared package is used.
 type Use struct {
 	Dep *inventory.Dependency
@@ -48,6 +55,11 @@ type Use struct {
 	// Other is a use without an import; Why explains it.
 	Other []Place
 	Why   string
+	// Leans says that only another package, on, gives it a reason to be here.
+	Leans string
+	on    string
+	// leaned is what it leaned on, before that turned out to be unused.
+	leaned string
 	// Mentions are places that name it without clearly using it.
 	Mentions []Place
 	// Docs are mentions in documentation and comments.
@@ -112,7 +124,8 @@ type analysis struct {
 	// anywhere is one import of a package from any file of the project.
 	anywhere map[string]Place
 	byName   map[string]*inventory.Manifest
-	sources  int // code files read in the whole project
+	styles   map[string]bool // kinds of style sheets that something names
+	sources  int             // code files read in the whole project
 }
 
 // index speeds up the questions asked for every string of every file.
@@ -136,7 +149,7 @@ type scanned struct {
 
 // AnalyzeNPM works out the usage of every package.json.
 func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts Options) (map[*inventory.Manifest]*Result, error) {
-	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, byName: map[string]*inventory.Manifest{}}
+	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, byName: map[string]*inventory.Manifest{}}
 	for _, m := range p.Manifests {
 		if m.Ecosystem != inventory.NPM || m.Problem != "" {
 			continue
@@ -198,6 +211,17 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	files, err := a.scan(ctx)
 	if err != nil {
 		return nil, err
+	}
+	for _, s := range files {
+		for _, i := range s.code.Imports { // "bootstrap/scss/bootstrap.scss"
+			a.styles[strings.TrimPrefix(strings.ToLower(path.Ext(i.Spec)), ".")] = true
+		}
+		for _, l := range s.code.Strings {
+			a.styles[strings.TrimPrefix(strings.ToLower(l.Text[strings.LastIndexByte(l.Text, '.')+1:]), ".")] = true
+		}
+	}
+	for _, f := range t.Files {
+		a.styles[strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), ".")] = true
 	}
 	for _, s := range files {
 		a.collectAliases(s)
@@ -743,6 +767,20 @@ func splitCommand(s string) []string {
 	return out
 }
 
+// noStyles reports whether a package only compiles style sheets of a kind that
+// the project doesn't have.
+func (a *analysis) noStyles(name string) bool {
+	switch name {
+	case "sass", "node-sass", "sass-embedded", "sass-loader":
+		return !a.styles["scss"] && !a.styles["sass"]
+	case "less", "less-loader":
+		return !a.styles["less"]
+	case "stylus", "stylus-loader":
+		return !a.styles["styl"] && !a.styles["stylus"]
+	}
+	return false
+}
+
 // testRunners give test files their functions without an import.
 var testRunners = map[string]bool{"mocha": true, "jest": true, "vitest": true, "jasmine": true, "ava": true, "tap": true, "tape": true, "karma": true, "cypress": true, "qunit": true, "@playwright/test": true, "nyc": true, "c8": true}
 
@@ -757,12 +795,43 @@ func (a *analysis) peerOf(m *inventory.Manifest, name string) string {
 	return ""
 }
 
+// decide gives every package its verdict. A package that others lean on is
+// as unused as they are, so it takes several rounds.
 func (a *analysis) decide(r *Result) {
+	idle := map[string]bool{}
+	for {
+		a.verdicts(r, idle)
+		n := len(idle)
+		for name, u := range r.Uses {
+			if u.Verdict == Unused || u.Verdict == ProbablyUnused {
+				idle[name] = true
+			}
+		}
+		if len(idle) == n {
+			return
+		}
+		was := map[string]string{}
+		for name, u := range r.Uses {
+			if u.Leans != "" {
+				was[name] = u.on
+			}
+		}
+		a.leaning(r, idle)
+		for name, on := range was {
+			if u := r.Uses[name]; u.Leans == "" {
+				u.leaned = on
+			}
+		}
+	}
+}
+
+func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 	for name, u := range r.Uses {
 		d := u.Dep
 		set := func(v Verdict, reason string, args ...any) { u.Verdict, u.Reason, u.Args = v, reason, args }
 		switch {
 		case len(u.Code)+len(u.Types)+len(u.Tests)+len(u.Other) > 0:
+		case u.Leans == LeansPeer || u.Leans == LeansTypes:
 		case d.Group == inventory.Peer || slices.Contains(d.Also, inventory.Peer):
 			// The package asks its users for it; that is a use of its own.
 		case d.Source == inventory.FromProject && r.Manifest.Parent == nil && len(r.Manifest.Settings.Members) > 0:
@@ -775,18 +844,24 @@ func (a *analysis) decide(r *Result) {
 			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
 		case a.anywhere[name].File != "":
 			set(Unclear, "this package does not use it, but %s, another part of the project, names it", a.anywhere[name].File)
+		case a.noStyles(name):
+			set(ProbablyUnused, "the project has no style sheets of this kind")
+		case u.Leans == LeansOptional:
+			set(Unclear, "%s can use it, but does not need it", u.on)
 		case r.Tests && testRunners[name]:
 			set(Unclear, "the project has tests, and this may be what runs them")
 		case autoLoaded(name):
 			set(Unclear, "packages of this kind are often loaded without being named in the code")
 		case a.commandsUnknown(d) && len(r.Manifest.NPM.Scripts) > 0:
 			set(Unclear, "it brings commands along, but their names are unknown without the registry")
-		case strings.HasPrefix(name, "@types/"):
+		case typesOf(name) != "" && u.leaned == "":
 			set(Unclear, "TypeScript loads @types packages by itself, so PackGO can't see whether the code needs it")
 		case a.sources == 0:
 			set(Unclear, "PackGO found no source code that could use it")
 		case d.Group == inventory.Dev && a.handCommand(d) != "":
 			set(ProbablyUnused, "no script runs its command %s, but somebody may type it by hand", a.handCommand(d))
+		case u.leaned != "":
+			set(ProbablyUnused, "only %s needs it, and nothing uses that package", u.leaned)
 		case len(u.Docs) > 0:
 			set(ProbablyUnused, "only a comment or documentation names it (%s)", u.Docs[0].File)
 		case r.Computed != nil:

@@ -180,3 +180,33 @@ func TestIdleFiles(t *testing.T) {
 		}
 	}
 }
+
+// A package that only an unused package needs is not used either.
+func TestLeaningOnUnused(t *testing.T) {
+	const deps = `"dependencies": {"kit": "1", "form": "1", "styled": "1", "base": "1", "deep": "1", "valid": "1", "maybe": "1", "sass": "1", "@types/kit": "1", "@types/form": "1"}`
+	lock := `{"lockfileVersion": 3, "packages": {"": {"name": "t", ` + deps + `},
+		"node_modules/kit": {"version": "1.0.0", "peerDependencies": {"styled": "*", "deep": "*"}},
+		"node_modules/form": {"version": "1.0.0", "peerDependencies": {"valid": "*", "maybe": "*", "sass": "*"}, "peerDependenciesMeta": {"maybe": {"optional": true}, "sass": {"optional": true}}},
+		"node_modules/styled": {"version": "1.0.0", "peerDependencies": {"base": "*"}}, "node_modules/base": {"version": "1.0.0"}, "node_modules/deep": {"version": "1.0.0"},
+		"node_modules/valid": {"version": "1.0.0"}, "node_modules/maybe": {"version": "1.0.0"}, "node_modules/sass": {"version": "1.0.0"}, "node_modules/@types/kit": {"version": "1.0.0"}, "node_modules/@types/form": {"version": "1.0.0"}}}`
+	files := map[string]string{
+		"package.json":      `{"name": "t", ` + deps + `}`,
+		"package-lock.json": lock,
+		"src/a.js":          "import 'form'; import 'deep'",
+	}
+	check := func(want map[string]Verdict) {
+		t.Helper()
+		r := analyze(t, files)
+		for name, v := range want {
+			if u := r.Uses[name]; u.Verdict != v {
+				t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, v)
+			}
+		}
+	}
+	check(map[string]Verdict{"kit": Unused, "styled": ProbablyUnused, "base": ProbablyUnused, "@types/kit": ProbablyUnused, "deep": Used, "form": Used, "valid": Used, "@types/form": Used, "maybe": Unclear, "sass": ProbablyUnused})
+	files["src/b.vue"] = `<style lang="scss">a {}</style>`
+	check(map[string]Verdict{"sass": Unclear})
+	delete(files, "src/b.vue")
+	files["src/a.js"] += "; import 'kit/dist/kit.scss'"
+	check(map[string]Verdict{"sass": Unclear, "kit": Used, "styled": Used, "base": Used, "@types/kit": Used})
+}

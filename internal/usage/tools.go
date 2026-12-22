@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"cmp"
 	"path"
 	"regexp"
 	"slices"
@@ -229,62 +230,6 @@ func (a *analysis) implied(r *Result, files []toolFile) {
 			settle("react", Place{File: f.path}, "jsx")
 		}
 	}
-	// Peers: a package that another one asks its user to install.
-	needed := map[string]string{}
-	seen := map[*inventory.Package]bool{}
-	var walk func(p *inventory.Package)
-	walk = func(p *inventory.Package) {
-		if p == nil || seen[p] {
-			return
-		}
-		seen[p] = true
-		for _, l := range [][]string{p.Peers, p.OptionalPeers} {
-			for _, n := range l {
-				if needed[n] == "" && n != p.Name {
-					needed[n] = p.Name
-				}
-			}
-		}
-		for _, e := range p.Edges {
-			walk(e.To)
-		}
-	}
-	for x := m; x != nil; x = x.Parent {
-		for _, d := range x.Deps {
-			walk(d.Package)
-			// Packages of the project itself are not in the lock file.
-			if own := a.byName[d.Real]; own != nil && own != m {
-				for _, p := range own.Deps {
-					if needed[p.Name] == "" && (p.Group == inventory.Peer || slices.Contains(p.Also, inventory.Peer)) {
-						needed[p.Name] = own.Name
-					}
-				}
-			}
-		}
-	}
-	for name, u := range r.Uses {
-		by := needed[name]
-		if by == "" {
-			by = needed[u.Dep.Real]
-		}
-		if by != "" {
-			u.other(Place{File: m.Path, Line: u.Dep.Line}, "peer:"+by)
-		}
-		if base, ok := strings.CutPrefix(name, "@types/"); ok {
-			real := base
-			if scope, rest, ok := strings.Cut(base, "__"); ok {
-				real = "@" + scope + "/" + rest
-			}
-			if real == "node" && r.Sources > 0 {
-				u.other(Place{File: m.Path, Line: u.Dep.Line}, "types:node")
-			}
-			for x := m; x != nil; x = x.Parent {
-				if d := x.Find(real); d != nil {
-					u.other(Place{File: x.Path, Line: d.Line}, "types:"+real)
-				}
-			}
-		}
-	}
 	for _, group := range drivers {
 		for _, user := range group.users {
 			if m.Find(user) == nil {
@@ -304,6 +249,96 @@ func (a *analysis) implied(r *Result, files []toolFile) {
 	for _, o := range m.NPM.Overrides {
 		settle(o.Name, Place{File: m.Path, Line: o.Line}, "override")
 	}
+	if u := r.Uses["@types/node"]; u != nil && r.Sources > 0 {
+		u.other(Place{File: m.Path, Line: u.Dep.Line}, "types:node")
+	}
+	a.leaning(r, nil)
+}
+
+// leaning marks the packages without a use of their own that others lean on:
+// one asks its user to install them (a peer), or they hold the types of
+// another. Packages in idle don't count, because nothing uses them either.
+func (a *analysis) leaning(r *Result, idle map[string]bool) {
+	needed, possible := a.peers(r.Manifest, idle)
+	for name, u := range r.Uses {
+		if u.Leans == "" && len(u.Code)+len(u.Types)+len(u.Tests)+len(u.Other) > 0 {
+			continue
+		}
+		u.Leans, u.on = "", ""
+		by := func(m map[string]string) string { return cmp.Or(m[name], m[u.Dep.Real]) }
+		if p := by(needed); p != "" {
+			u.Leans, u.on = LeansPeer, p
+		} else if t := typesOf(name); t != "" && a.typesNeeded(r, t, idle) {
+			u.Leans, u.on = LeansTypes, t
+		} else if p := by(possible); p != "" {
+			u.Leans, u.on = LeansOptional, p
+		}
+	}
+}
+
+// typesOf returns the package that an @types package describes.
+func typesOf(name string) string {
+	base, ok := strings.CutPrefix(name, "@types/")
+	if !ok {
+		return ""
+	}
+	if scope, rest, ok := strings.Cut(base, "__"); ok {
+		return "@" + scope + "/" + rest
+	}
+	return base
+}
+
+func (a *analysis) typesNeeded(r *Result, real string, idle map[string]bool) bool {
+	for m := r.Manifest; m != nil; m = m.Parent {
+		if m.Find(real) != nil && (m != r.Manifest || !idle[real]) {
+			return true
+		}
+	}
+	return false
+}
+
+// peers collects what the installed packages expect to find: needed is what
+// they require, possible what they can use if it is there.
+func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, possible map[string]string) {
+	needed, possible = map[string]string{}, map[string]string{}
+	seen := map[*inventory.Package]bool{}
+	var walk func(p *inventory.Package)
+	walk = func(p *inventory.Package) {
+		if p == nil || seen[p] {
+			return
+		}
+		seen[p] = true
+		for _, n := range p.Peers {
+			if needed[n] == "" && n != p.Name {
+				needed[n] = p.Name
+			}
+		}
+		for _, n := range p.OptionalPeers {
+			if possible[n] == "" && n != p.Name {
+				possible[n] = p.Name
+			}
+		}
+		for _, e := range p.Edges {
+			walk(e.To)
+		}
+	}
+	for x := m; x != nil; x = x.Parent {
+		for _, d := range x.Deps {
+			if x == m && idle[d.Name] {
+				continue
+			}
+			walk(d.Package)
+			// Packages of the project itself are not in the lock file.
+			if own := a.byName[d.Real]; own != nil && own != m {
+				for _, p := range own.Deps {
+					if needed[p.Name] == "" && (p.Group == inventory.Peer || slices.Contains(p.Also, inventory.Peer)) {
+						needed[p.Name] = own.Name
+					}
+				}
+			}
+		}
+	}
+	return needed, possible
 }
 
 var aliasKey = regexp.MustCompile(`^[\^]?([@~$\w][\w@./$~-]*?)(/?\*|/?\(\.\*\)|\$)*$`)

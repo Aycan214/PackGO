@@ -97,7 +97,8 @@ var (
 	installed      = regexp.MustCompile(`node_modules/([@\w][\w./@~-]*)`)
 	jsxClose       = regexp.MustCompile(`</[A-Za-z][\w.]*>|/>`)
 	scriptTag      = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script\s*>`)
-	styleTag       = regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)</style\s*>`)
+	styleTag       = regexp.MustCompile(`(?is)<style\b([^>]*)>(.*?)</style\s*>`)
+	langAttr       = regexp.MustCompile(`(?i)\blang\s*=\s*["']?([a-z]+)`)
 	looseImport    = regexp.MustCompile(`\b(import|require)\s*\(\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*\)`)
 	docImport      = regexp.MustCompile(`\bimport\s*\(\s*(?:"([^"\n]+)"|'([^'\n]+)')\s*\)|@import\s+[^"'\n]*\sfrom\s+(?:"([^"\n]+)"|'([^'\n]+)')`)
 	referenceTypes = regexp.MustCompile(`^///\s*<reference\s+types\s*=\s*["']([^"']+)["']`)
@@ -415,7 +416,10 @@ func (f *File) markup(src, ext string) {
 		f.code(src[m[4]:m[5]], lineAt(src, m[4]))
 	}
 	for _, m := range styleTag.FindAllStringSubmatchIndex(src, -1) {
-		f.style(src[m[2]:m[3]], lineAt(src, m[2]))
+		if l := langAttr.FindStringSubmatch(src[m[2]:m[3]]); l != nil {
+			f.Strings = append(f.Strings, Literal{l[1], lineAt(src, m[0])})
+		}
+		f.style(src[m[4]:m[5]], lineAt(src, m[4]))
 		blank(m[0], m[1])
 	}
 	for _, m := range looseImport.FindAllStringSubmatchIndex(string(rest), -1) {
