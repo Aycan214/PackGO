@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -553,10 +554,10 @@ func (c *Client) store(key string, data []byte, status int) {
 	}
 	head, _ := json.Marshal(entry{c.now(), status})
 	name := c.file(key)
-	if os.MkdirAll(filepath.Dir(name), 0o700) != nil {
-		return
-	}
 	tmp, err := os.CreateTemp(filepath.Dir(name), "tmp-")
+	if errors.Is(err, fs.ErrNotExist) && os.MkdirAll(filepath.Dir(name), 0o700) == nil {
+		tmp, err = os.CreateTemp(filepath.Dir(name), "tmp-")
+	}
 	if err != nil {
 		return
 	}
