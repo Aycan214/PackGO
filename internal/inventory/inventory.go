@@ -99,6 +99,14 @@ type Lockfile struct {
 	// Stand is set if the project has no lock file and something else stands
 	// in for it.
 	Stand Stand
+	// Beside is the lock file whose gaps this one fills: it holds what the
+	// manifests ask for and Beside doesn't have.
+	Beside *Lockfile
+}
+
+// Serves reports whether a manifest gets packages from this lock file.
+func (l *Lockfile) Serves(m *Manifest) bool {
+	return m.Lock != nil && (m.Lock == l || m.Lock == l.Beside)
 }
 
 // Stand is what stands in for a lock file.
@@ -113,6 +121,18 @@ const (
 
 // Locked reports whether the project has a lock file of its own.
 func (m *Manifest) Locked() bool { return m.Lock != nil && m.Lock.Stand == 0 }
+
+// Unlocked lists what a manifest asks the registry for without a version that
+// is known.
+func (m *Manifest) Unlocked() []*Dependency {
+	var out []*Dependency
+	for _, d := range m.Deps {
+		if d.Package == nil && d.Source == FromRegistry && (d.Group != Peer || len(d.Also) > 0) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
 // Resolution is what a declared dependency was locked to.
 type Resolution struct {

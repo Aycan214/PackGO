@@ -286,7 +286,7 @@ func (r *run) scripts() {
 func (r *run) lockOwner(l *inventory.Lockfile) *inventory.Manifest {
 	var best *inventory.Manifest
 	for _, m := range r.Project.Manifests {
-		if m.Lock == l && (best == nil || len(m.Dir) < len(best.Dir)) {
+		if l.Serves(m) && (best == nil || len(m.Dir) < len(best.Dir)) {
 			best = m
 		}
 	}

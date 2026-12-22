@@ -53,6 +53,27 @@ func TestGoModules(t *testing.T) {
 	}
 }
 
+// Every module gets the vulnerabilities of its Go release, also if others are
+// built with the same one.
+func TestSameGoTwice(t *testing.T) {
+	w := &testnet.World{Vulns: []testnet.Vuln{{ID: "GO-2026-2", Go: true, Package: "stdlib", Introduced: "1.26.0", Fixed: "1.26.3", Summary: "Slow parsing", Severity: "HIGH"}}}
+	res := check(t, w, map[string]string{
+		"go.mod":       "module example.com/app\n\ngo 1.26.0\n",
+		"main.go":      "package main\n\nfunc main() {}\n",
+		"tool/go.mod":  "module example.com/app/tool\n\ngo 1.26.0\n",
+		"tool/main.go": "package main\n\nfunc main() {}\n",
+	}, nil)
+	n := 0
+	for _, f := range res.Report.Findings {
+		if f.RuleID == "vuln.go-version" {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d of 2 modules have the vulnerability:\n%s", n, all(res))
+	}
+}
+
 // A go.mod in a hidden folder is found, so its Go files have to be read too.
 func TestGoModuleInHiddenFolder(t *testing.T) {
 	w := &testnet.World{Go: map[string]map[string]testnet.GoVersion{"example.com/a": {"v1.0.0": {}}}}
@@ -128,6 +149,60 @@ func TestUnreadableLock(t *testing.T) {
 		if needs != (c.Status == scanner.StatusError) || needs && (c.Error == "" || c.Note == "") {
 			t.Errorf("%s: %s %q %q", c.Category, c.Status, c.Error, c.Note)
 		}
+	}
+}
+
+// What package.json asks for and the lock file doesn't have would be installed
+// all the same, so it is checked in the version that an install brings.
+func TestLockLacksPackages(t *testing.T) {
+	pkg := `{"name": "app", "dependencies": {"left": "^1.0.0", "new": "^1.0.0", "own": "*", "@corp/secret": "^1.0.0"}}`
+	w := &testnet.World{NPM: npm{
+		"left":  {"1.0.0": {}, "1.1.0": {}},
+		"new":   {"1.0.0": {}, "1.2.0": {Deps: map[string]string{"left": "^1.0.0", "below": "^1.0.0"}}, "2.0.0": {}},
+		"below": {"1.0.0": {}},
+	}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "new", Severity: "HIGH", Fixed: "2.0.0"}, {ID: "GHSA-2", Package: "below", Severity: "LOW"}}}
+	files := map[string]string{"package.json": pkg, "package-lock.json": w.Lock(`{"name": "app", "dependencies": {"left": "^1.0.0"}}`, "left@1.0.0"), "a.js": "import 'left'; import 'new'"}
+	private := func(o *Options) { o.Private = []string{"@corp/*"} }
+	res := check(t, w, files, private)
+	for _, want := range []string{"vuln.known high likely | Known vulnerability: new@1.2.0", "below@1.0.0", "lockfile.out-of-sync medium", "upkeep.major-behind"} {
+		if !has(res, want) {
+			t.Errorf("no %q in\n%s", want, all(res))
+		}
+	}
+	if has(res, "left@1.1.0") {
+		t.Errorf("the lock file has a version of left that fits:\n%s", all(res))
+	}
+	if n := strings.Join(res.Report.Notes, "\n"); !strings.Contains(n, "new") || !strings.Contains(n, "package-lock.json") {
+		t.Errorf("notes: %s", n)
+	}
+	if s := step(res, "upgrade", "new"); s == nil || s.To != "2.0.0" || !strings.Contains(s.Command, "npm install new@") {
+		t.Errorf("plan:\n%s", steps(res))
+	}
+	if l := res.Report.Coverage.Lockfiles; len(l) != 1 {
+		t.Errorf("lock files: %v", l)
+	}
+	for _, q := range w.Asked {
+		if strings.Contains(q, "secret") {
+			t.Errorf("a private name went out: %s", q)
+		}
+	}
+
+	// Nobody knows the versions: then the checks may not look complete.
+	w.Down = map[string]bool{"registry.npmjs.org": true}
+	res = check(t, w, files, func(o *Options) { private(o); o.Only = []string{"vuln"} })
+	for _, c := range res.Report.Checks {
+		if c.Status != scanner.StatusError || !strings.Contains(c.Note, "new") {
+			t.Errorf("%s: %s %q %q", c.Category, c.Status, c.Error, c.Note)
+		}
+	}
+	w.Down = nil
+	res = check(t, w, files, func(o *Options) {
+		private(o)
+		o.Only, o.Offline, o.Client = []string{"vuln"}, true, nil
+		t.Setenv("PACKGO_CACHE_DIR", t.TempDir())
+	})
+	if len(res.Report.Unavailable()) == 0 {
+		t.Error("offline without a cache, but the check says it ran")
 	}
 }
 

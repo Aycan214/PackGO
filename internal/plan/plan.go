@@ -378,7 +378,7 @@ func compare(a, b string) int { c, _ := semver.Compare(a, b); return c }
 func (p *planner) lockOwner(l *inventory.Lockfile) *inventory.Manifest {
 	var best *inventory.Manifest
 	for _, m := range p.in.Project.Manifests {
-		if m.Lock == l && (best == nil || len(m.Dir) < len(best.Dir)) {
+		if l.Serves(m) && (best == nil || len(m.Dir) < len(best.Dir)) {
 			best = m
 		}
 	}

@@ -22,28 +22,33 @@ import (
 const maxWorkedOut = 8000
 
 // WorkOut finds out which versions an install would bring today, for every
-// npm project without a lock file, and ties them to its manifests. It chooses
+// npm project without a lock file, and ties them to its manifests. The same
+// goes for what a manifest asks for and its lock file doesn't have. It chooses
 // like npm does. Nothing is installed.
 func WorkOut(ctx context.Context, h *httpx.Client, p *inventory.Project, patterns []string) error {
 	x := newPrivacy(p, patterns)
-	groups := map[*inventory.Manifest][]*inventory.Manifest{}
-	var order []*inventory.Manifest
+	type group struct {
+		root *inventory.Manifest
+		lock *inventory.Lockfile
+	}
+	groups := map[group][]*inventory.Manifest{}
+	var order []group
 	for _, m := range p.Manifests {
-		if m.Ecosystem != inventory.NPM || m.Lock != nil || m.Problem != "" {
+		if m.Ecosystem != inventory.NPM || m.Problem != "" || m.Lock != nil && (m.Lock.Problem != "" || len(m.Unlocked()) == 0) {
 			continue
 		}
-		root := m
-		if m.Parent != nil {
-			root = m.Parent
+		g := group{m, m.Lock}
+		if m.Parent != nil && (m.Lock == nil || m.Parent.Lock == m.Lock) {
+			g.root = m.Parent
 		}
-		if groups[root] == nil {
-			order = append(order, root)
+		if groups[g] == nil {
+			order = append(order, g)
 		}
-		groups[root] = append(groups[root], m)
+		groups[g] = append(groups[g], m)
 	}
 	r := &resolver{c: &registry.Client{H: h}, x: x, known: map[string]*registry.NPMPackage{}}
-	for _, root := range order {
-		if err := r.project(ctx, p, root, groups[root]); err != nil {
+	for _, g := range order {
+		if err := r.project(ctx, p, g.root, groups[g]); err != nil {
 			return err
 		}
 	}
@@ -54,6 +59,19 @@ type resolver struct {
 	c     *registry.Client
 	x     *privacy
 	known map[string]*registry.NPMPackage // nil if the registry has none
+	// locked is what the lock file of the current project has, by name.
+	locked map[string][]*inventory.Package
+}
+
+// has returns the newest locked version that a range allows, or nil.
+func (r *resolver) has(name, rng string) *inventory.Package {
+	var best *inventory.Package
+	for _, pkg := range r.locked[name] {
+		if fits(pkg.Version, rng) && (best == nil || compare(inventory.NPM, pkg.Version, best.Version) > 0) {
+			best = pkg
+		}
+	}
+	return best
 }
 
 // want is a package that something asks for.
@@ -64,9 +82,20 @@ type want struct {
 }
 
 func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inventory.Manifest, members []*inventory.Manifest) error {
-	l := &inventory.Lockfile{Path: root.Path, Stand: inventory.WorkedOut, Importers: map[string]map[string]inventory.Resolution{}}
+	l := &inventory.Lockfile{Path: root.Path, Stand: inventory.WorkedOut, Beside: members[0].Lock, Importers: map[string]map[string]inventory.Resolution{}}
+	r.locked = map[string][]*inventory.Package{}
+	if l.Beside != nil {
+		for _, pkg := range l.Beside.Packages {
+			if pkg.Source == inventory.FromRegistry {
+				r.locked[pkg.Name] = append(r.locked[pkg.Name], pkg)
+			}
+		}
+	}
 	folders := map[string]string{} // of the project's own packages
-	for _, m := range members {
+	for _, m := range p.Manifests {
+		if m.Parent != root && m != root {
+			continue
+		}
 		if m.Name != "" {
 			folders[m.Name] = m.Dir
 		}
@@ -90,12 +119,15 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 	for _, m := range members {
 		imp := map[string]inventory.Resolution{}
 		l.Importers[m.Dir] = imp
-		for _, d := range m.Deps {
-			if dir, own := folders[d.Real]; own {
-				imp[d.Name] = inventory.Resolution{Range: d.Range, Version: "link:" + dir}
-				continue
+		if l.Beside == nil {
+			for _, d := range m.Deps {
+				if dir, own := folders[d.Real]; own {
+					imp[d.Name] = inventory.Resolution{Range: d.Range, Version: "link:" + dir}
+				}
 			}
-			if d.Source != inventory.FromRegistry || d.Group == inventory.Peer && len(d.Also) == 0 {
+		}
+		for _, d := range m.Unlocked() {
+			if _, own := folders[d.Real]; own {
 				continue
 			}
 			level = append(level, want{name: d.Name, real: d.Real, rng: d.Range, take: func(pkg *inventory.Package) {
@@ -111,6 +143,10 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 		for _, w := range level {
 			name, rng := w.real, forced.of(w.real, w.rng)
 			if old := first[w.name]; old != nil && old.Name == name && (w.peer || fits(old.Version, rng)) {
+				w.take(old)
+				continue
+			}
+			if old := r.has(name, rng); old != nil {
 				w.take(old)
 				continue
 			}
@@ -135,12 +171,14 @@ func (r *resolver) project(ctx context.Context, p *inventory.Project, root *inve
 		}
 		level = next
 	}
-	if len(l.Packages) == 0 {
+	if len(l.Packages) == 0 && l.Beside == nil {
 		return nil
 	}
 	npm.Connect(l, members)
-	for _, m := range members {
-		m.Lock = l
+	if l.Beside == nil {
+		for _, m := range members {
+			m.Lock = l
+		}
 	}
 	p.Locks = append(p.Locks, l)
 	return nil
@@ -190,6 +228,9 @@ func (r *resolver) fetch(ctx context.Context, root *inventory.Manifest, forced o
 			return
 		}
 		seen[[2]string{name, rng}] = true
+		if r.has(name, rng) != nil {
+			return
+		}
 		if p, ok := r.known[name]; ok {
 			follow(p, name, rng)
 			return

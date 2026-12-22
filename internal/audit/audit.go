@@ -228,6 +228,21 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if list := stands[inventory.Installed]; len(list) > 0 {
 		rep.Notes = append(rep.Notes, i18n.Tf("%s has no lock file, so PackGO checked what is in node_modules now", some(list)))
 	}
+	for _, l := range p.Locks {
+		var list []string
+		for _, m := range p.Manifests {
+			for _, d := range m.Deps {
+				if l.Beside != nil && m.Lock == l.Beside && d.Package != nil && !slices.Contains(list, scanner.Clean(d.Name)) {
+					if _, ok := l.Importers[m.Dir][d.Name]; ok {
+						list = append(list, scanner.Clean(d.Name))
+					}
+				}
+			}
+		}
+		if len(list) > 0 {
+			rep.Notes = append(rep.Notes, i18n.Tf("%s doesn't have %s, so PackGO checked the versions that an install would bring today", l.Beside.Path, some(list)))
+		}
+	}
 	for _, s := range h.Stats() {
 		src := scanner.Source{Name: s.Name, URL: "https://" + s.Host, Requests: s.Requests, Cached: s.Cached}
 		if s.Err != nil {
@@ -507,6 +522,7 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck 
 		}
 	}
 	var unknown []string // manifests without a lock file
+	var lacks []string   // packages that a lock file should have
 	for _, m := range in.Project.Manifests {
 		mine := 0
 		for _, d := range m.Deps {
@@ -514,6 +530,9 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck 
 				declared++
 				if in.Facts.PrivateNames[d.Real] == "" && !in.Facts.Unknown[d.Real] {
 					mine++
+					if m.Ecosystem == inventory.NPM && m.Locked() && m.Lock.Problem == "" && d.Package == nil && !slices.Contains(lacks, scanner.Clean(d.Name)) {
+						lacks = append(lacks, scanner.Clean(d.Name))
+					}
 				}
 			}
 		}
@@ -557,6 +576,13 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck 
 			r.Note = i18n.Tf("without a lock file nobody knows which versions %s installs, and PackGO could not work them out; create one and run it again", some(unknown))
 		case len(needs[c]) > 0 && len(unknown) > 0:
 			r.Status, r.Note = scanner.StatusSkipped, i18n.Tf("without a lock file nobody knows which versions %s installs; create one and run it again", some(unknown))
+		case len(needs[c]) > 0 && len(lacks) > 0 && stuck != nil && !errors.Is(stuck, httpx.ErrOffline):
+			r.Status, r.Error = scanner.StatusError, scanner.Clean(stuck.Error())
+			r.Note = i18n.Tf("the lock file doesn't have %s, and PackGO could not work out the versions; bring the lock file up to date and run it again", some(lacks))
+		case len(needs[c]) > 0 && len(lacks) > 0 && stuck != nil:
+			r.Status, r.Note = scanner.StatusSkipped, i18n.Tf("the lock file doesn't have %s, so nobody knows the versions; bring the lock file up to date and run it again", some(lacks))
+		case len(needs[c]) > 0 && len(lacks) > 0:
+			r.Note = i18n.Tf("the lock file doesn't have %s, so nobody knows the versions; bring the lock file up to date and run it again", some(lacks))
 		case c == scanner.CategoryVuln && len(missing) > 0:
 			r.Note = i18n.Tf("the source code of %d Go module(s) is not on this computer, so PackGO can't tell for them whether the vulnerable code is used; go mod download fetches it", len(missing))
 		}

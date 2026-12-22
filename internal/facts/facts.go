@@ -327,9 +327,11 @@ func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []st
 		return
 	}
 	f.fail(Attacks, f.adv.Attacks)
-	for _, v := range goes {
-		f.goes[v] = found[goQuery(v)]
-		delete(found, goQuery(v))
+	for _, v := range goes { // several modules can name the same one
+		if q := goQuery(v); f.goes[v] == nil {
+			f.goes[v] = found[q]
+			delete(found, q)
+		}
 	}
 	f.Vulns = found
 	f.safe(ctx, found)
