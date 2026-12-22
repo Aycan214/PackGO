@@ -78,6 +78,8 @@ type Result struct {
 	Missing  []Missing
 	// Sources is how many code files were read.
 	Sources int
+	// Tests: there are test files.
+	Tests bool
 	// Computed is the first require() or import() with a computed name.
 	Computed *Place
 	// Bundler is the tool that packs the code, which makes the difference
@@ -363,6 +365,7 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 		// A package that lies in scripts/ or tests/ has production code too.
 		s.kind = classify(a.below(ms[0], s.file.Path))
 	}
+	r.Tests = r.Tests || s.kind == kindTest
 	support := s.kind == kindTest || s.kind == kindConfig || example
 	at := func(line int) Place { return Place{s.file.Path, line} }
 	if s.kind != kindData && s.kind != kindDocs && jsimports.Handles(s.file.Path) && !jsimports.IsStyle(s.file.Path) {
@@ -692,6 +695,20 @@ func splitCommand(s string) []string {
 	return out
 }
 
+// testRunners give test files their functions without an import.
+var testRunners = map[string]bool{"mocha": true, "jest": true, "vitest": true, "jasmine": true, "ava": true, "tap": true, "tape": true, "karma": true, "cypress": true, "qunit": true, "@playwright/test": true, "nyc": true, "c8": true}
+
+// peerOf returns another manifest of the project that has the package as a
+// peer dependency. Its tests need somebody to install it.
+func (a *analysis) peerOf(m *inventory.Manifest, name string) string {
+	for _, other := range a.p.Manifests {
+		if other != m && slices.ContainsFunc(other.Deps, func(d *inventory.Dependency) bool { return d.Name == name && d.Group == inventory.Peer }) {
+			return other.Path
+		}
+	}
+	return ""
+}
+
 func (a *analysis) decide(r *Result) {
 	for name, u := range r.Uses {
 		d := u.Dep
@@ -702,12 +719,16 @@ func (a *analysis) decide(r *Result) {
 			// The package asks its users for it; that is a use of its own.
 		case d.Source == inventory.FromProject && r.Manifest.Parent == nil && len(r.Manifest.Settings.Members) > 0:
 			// A workspace root links its members so that they get installed.
+		case a.peerOf(r.Manifest, name) != "":
+			set(Unclear, "%s expects it from the project it is installed in, so it may be here for that", a.peerOf(r.Manifest, name))
 		case d.Source == inventory.FromProject || a.own[d.Real]:
 			set(Unclear, "it is another package of this project; it may be listed so that it gets built first")
 		case len(u.Mentions) > 0:
 			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
 		case a.anywhere[name].File != "":
 			set(Unclear, "this package does not use it, but %s, another part of the project, names it", a.anywhere[name].File)
+		case r.Tests && testRunners[name]:
+			set(Unclear, "the project has tests, and this may be what runs them")
 		case autoLoaded(name):
 			set(Unclear, "packages of this kind are often loaded without being named in the code")
 		case a.commandsUnknown(d) && len(r.Manifest.NPM.Scripts) > 0:

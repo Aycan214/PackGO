@@ -93,6 +93,8 @@ func TestRules(t *testing.T) {
 			pkg: uses, lock: []string{"left@1.0.0"}, files: use("left"), want: []string{"vuln.known high confirmed | left@1.0.0"}},
 		{name: "only for development", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}, "1.0.1": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Summary: "Bad thing", Fixed: "1.0.1"}}},
 			pkg: dev, lock: []string{"left@1.0.0 dev"}, files: use("left"), want: []string{"vuln.known medium confirmed | left@1.0.0"}},
+		{name: "only for the build", world: &testnet.World{NPM: npm{"react-scripts": {"1.0.0": {Deps: map[string]string{"left": "^1.0.0"}}}, "left": {"1.0.0": {}, "1.0.1": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Summary: "Bad thing", Fixed: "1.0.1"}}},
+			pkg: `{"name": "app", "scripts": {"build": "react-scripts build"}, "dependencies": {"react-scripts": "1.0.0"}}`, lock: []string{"react-scripts@1.0.0", "left@1.0.0"}, files: use("fs"), want: []string{"vuln.known medium confirmed | left@1.0.0"}},
 		{name: "attacked", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}, "1.0.1": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Aliases: []string{"CVE-2026-1"}, KEV: true, Package: "left", Severity: "MODERATE", Summary: "Bad thing", Fixed: "1.0.1"}}},
 			pkg: uses, lock: []string{"left@1.0.0"}, files: use("left"), want: []string{"vuln.exploited"}},
 		{name: "fixed already", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Fixed: "1.0.0"}}},

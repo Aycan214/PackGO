@@ -480,7 +480,12 @@ func list(in *rules.Input, findings []scanner.Finding) []scanner.Package {
 					set(k, "remove")
 				}
 			case "upkeep.deprecated", "upkeep.abandoned":
-				if r.Direct {
+				alive := in.Facts.Latest[r.Name]
+				switch {
+				case !r.Direct || f.Severity == scanner.SeverityInfo:
+				case f.RuleID == "upkeep.deprecated" && r.Ecosystem == string(inventory.NPM) && alive != nil && alive.Deprecated == "" && alive.Version != r.Version:
+					set(k, "update") // only this version is deprecated
+				default:
 					set(k, "replace")
 				}
 			case "vuln.known", "vuln.exploited", "upkeep.major-behind", "upkeep.behind", "upkeep.retracted":

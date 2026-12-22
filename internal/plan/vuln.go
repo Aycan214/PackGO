@@ -364,7 +364,9 @@ func (p *planner) upgradeStep(moves []*move, to string) {
 	}
 	for _, m := range moves {
 		for _, x := range m.closes {
-			p.add(s, x.f)
+			if done := p.add(s, x.f); own != nil {
+				done.Why = s.Why // a better reason than that the version is deprecated
+			}
 			if x.f.Fix == nil {
 				x.f.Fix = &scanner.Fix{Autofix: "review", Command: s.Command}
 			}

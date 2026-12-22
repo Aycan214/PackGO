@@ -75,7 +75,7 @@ type htmlData struct {
 	Notes        []string
 	Unreadable   []scanner.Unreadable
 	Plan         []htmlStep
-	Waiting      []scanner.Step
+	Waiting      []string
 	Packages     []scanner.Package
 	Decisions    []htmlCount
 	Sources      []scanner.Source
@@ -172,7 +172,7 @@ func RenderHTML(rep *scanner.Report, gates scanner.Gates) ([]byte, error) {
 	}
 	for _, s := range rep.Plan {
 		if s.Action == "wait" {
-			data.Waiting = append(data.Waiting, s)
+			data.Waiting = append(data.Waiting, waitText(s))
 			continue
 		}
 		data.Plan = append(data.Plan, htmlStep{Step: s, N: len(data.Plan) + 1, Title: StepTitle(s), Effect: StepEffect(s), Class: severityClass(s.Severity)})
@@ -467,7 +467,7 @@ const htmlTemplate = `<!DOCTYPE html>
           {{if .Command}}<div class="sql"><button type="button" class="fbtn copy" data-copy>{{t "Copy"}}</button><pre class="mono">{{.Command}}</pre></div>{{end}}</div></li>
       {{end}}
     </ol>
-    {{if .Waiting}}<p class="muted" style="margin-top:12px; font-size:13px">{{t "No fixed version yet:"}} {{range $i, $s := .Waiting}}{{if $i}}, {{end}}{{$s.Package}}{{end}}</p>{{end}}
+    {{range .Waiting}}<p class="muted" style="margin-top:12px; font-size:13px">{{.}}</p>{{end}}
   </div>
   {{end}}
 
@@ -554,7 +554,7 @@ const htmlTemplate = `<!DOCTYPE html>
     <div style="overflow-x:auto"><table class="pkgs">
       <thead><tr><th>{{t "Package"}}</th><th>{{t "Decision"}}</th><th>{{t "Installed"}}</th><th>{{t "Newest"}}</th><th>{{t "Used by"}}</th><th>{{t "License"}}</th></tr></thead>
       <tbody>{{range .Packages}}<tr data-decision="{{.Decision}}"><td><b>{{.Name}}</b><br><span class="muted">{{.Manifest}}{{if eq .Scope "development"}} · dev{{end}}{{if .Brings}} · {{tf "brings %d more" .Brings}}{{end}}</span></td>
-        <td><span class="dec d-{{.Decision}}">{{decision .Decision}}</span></td><td>{{.Version}}{{if .Published}}<br><span class="muted">{{.Published}}</span>{{end}}</td><td>{{if eq .Latest .Version}}<span class="ok">✓</span>{{else}}{{.Latest}}{{end}}</td>
+        <td><span class="dec d-{{.Decision}}">{{decision .Decision}}</span></td><td>{{.Version}}{{if .Published}}<br><span class="muted" style="white-space:nowrap">{{.Published}}</span>{{end}}</td><td>{{if eq .Latest .Version}}<span class="ok">✓</span>{{else}}{{.Latest}}{{end}}</td>
         <td class="mono" style="background:none">{{range $i, $u := .UsedBy}}{{if lt $i 2}}{{if $i}}<br>{{end}}{{$u}}{{end}}{{end}}{{if gt (len .UsedBy) 2}} …{{end}}</td><td>{{.License}}</td></tr>{{end}}</tbody>
     </table></div>
   </div>

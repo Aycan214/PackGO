@@ -114,12 +114,8 @@ func renderPlan(w io.Writer, st theme.Styles, rep *scanner.Report, boxW int, all
 		}
 		fmt.Fprintln(w, body.Render(strings.Join(lines, "\n")))
 	}
-	if len(waiting) > 0 {
-		var names []string
-		for _, s := range waiting {
-			names = append(names, s.Package)
-		}
-		fmt.Fprintln(w, st.NewStyle().PaddingLeft(5).Width(boxW).Render(st.Muted.Render(i18n.Tf("No fixed version yet: %s", some(names, 6)))))
+	for _, s := range waiting {
+		fmt.Fprintln(w, st.NewStyle().PaddingLeft(5).Width(boxW).Render(st.Muted.Render(waitText(s))))
 	}
 	fmt.Fprintln(w)
 }

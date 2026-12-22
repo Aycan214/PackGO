@@ -78,3 +78,32 @@ func Similar(name string) (string, bool) {
 	}
 	return best, rank > 0
 }
+
+// buildTools are packages that make, check or test a program and are not part
+// of it. Many projects, such as those of Create React App, declare them as
+// production packages all the same.
+var buildTools = strings.Fields(`
+	react-scripts react-app-rewired customize-cra @craco/* craco-* webpack webpack-cli webpack-dev-server webpack-merge webpack-bundle-analyzer *-webpack-plugin
+	webpack-dev-middleware webpack-hot-middleware *-loader vite @vitejs/* vite-plugin-* rollup @rollup/* rollup-plugin-* rolldown parcel parcel-bundler @parcel/* esbuild esbuild-* tsup
+	@babel/core @babel/cli @babel/preset-* @babel/plugin-* @babel/eslint-parser babel-cli babel-core babel-loader babel-jest babel-eslint babel-preset-* babel-plugin-*
+	@swc/cli @swc/core @swc/jest typescript ts-loader ts-jest tslint @types/*
+	eslint eslint-* @eslint/* @typescript-eslint/* prettier prettier-plugin-* stylelint stylelint-* jshint standard xo
+	jest jest-* @jest/* mocha chai nyc c8 ava karma karma-* jasmine jasmine-* vitest @vitest/* cypress playwright @playwright/* @testing-library/* enzyme enzyme-* sinon supertest nock
+	gulp gulp-* grunt grunt-* husky lint-staged nodemon concurrently npm-run-all cross-env rimraf semantic-release @semantic-release/* @commitlint/* standard-version
+	postcss postcss-* autoprefixer cssnano sass node-sass less tailwindcss @tailwindcss/* laravel-mix
+	@angular/cli @angular/compiler-cli @angular-devkit/* @vue/cli-* @vue/cli-service @storybook/* storybook storybook-* lerna nx @nx/* turbo
+`)
+
+// BuildTool reports whether a package only helps to build or test a program.
+func BuildTool(name string) bool {
+	for _, p := range buildTools {
+		if before, after, ok := strings.Cut(p, "*"); ok {
+			if strings.HasPrefix(name, before) && strings.HasSuffix(name, after) && len(name) > len(p)-1 {
+				return true
+			}
+		} else if p == name {
+			return true
+		}
+	}
+	return false
+}

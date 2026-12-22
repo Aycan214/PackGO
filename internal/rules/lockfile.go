@@ -38,9 +38,14 @@ func (r *run) lockfiles() {
 		}
 		m := r.lockOwner(l)
 		f := r.group("lockfile.out-of-sync", scanner.Place{File: l.Path}, list, l.Path)
-		f.Fix = fixCommand(false, "%s", in(m, map[string]string{"npm": "npm install", "yarn": "yarn install", "pnpm": "pnpm install", "bun": "bun install", "go": "go mod tidy"}[Manager(m)]))
+		f.Fix = fixCommand(false, "%s", Relock(m))
 		r.add(f)
 	}
+}
+
+// Relock is the command that brings a lock file in line with its manifest.
+func Relock(m *inventory.Manifest) string {
+	return in(m, map[string]string{"npm": "npm install", "yarn": "yarn install", "pnpm": "pnpm install", "bun": "bun install", "go": "go mod tidy"}[Manager(m)])
 }
 
 func (r *run) noLock(m *inventory.Manifest) {

@@ -11,6 +11,7 @@ import (
 	"github.com/Aycan214/packgo/internal/facts"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/lists"
 	"github.com/Aycan214/packgo/internal/reach"
 	"github.com/Aycan214/packgo/internal/scanner"
 	"github.com/Aycan214/packgo/internal/usage"
@@ -202,10 +203,30 @@ func (r *run) judge(pkg *inventory.Package, v *advisory.Vuln, a reach.Answer) ju
 	switch {
 	case a.TestsOnly || r.scope(pkg) == development:
 		step(-1, i18n.T("only used during development"))
+	case r.buildOnly(pkg):
+		step(-1, i18n.T("only tools that build the project bring it along, so it is not part of what you ship"))
 	case r.unusedDirect(pkg):
 		step(-1, i18n.T("the project doesn't use the package"))
 	}
 	return j
+}
+
+// buildOnly: the package is declared for production, but only below tools
+// such as react-scripts that the code itself never imports.
+func (r *run) buildOnly(pkg *inventory.Package) bool {
+	if pkg.Ecosystem != inventory.NPM {
+		return false
+	}
+	roots := r.Graph.Roots(pkg)
+	return len(roots) > 0 && !slices.ContainsFunc(roots, func(root *inventory.Package) bool {
+		return slices.ContainsFunc(r.Graph.Direct(root), func(d deps.Direct) bool {
+			if d.Dep.Group == inventory.Dev {
+				return false
+			}
+			u := r.NPM[d.Manifest]
+			return !lists.BuildTool(d.Dep.Real) || u == nil || u.Uses[d.Dep.Name] == nil || len(u.Uses[d.Dep.Name].Code) > 0
+		})
+	})
 }
 
 // unusedDirect: every declaration of the package is unused, and no other

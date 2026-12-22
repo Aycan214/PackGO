@@ -128,6 +128,11 @@ func StepTitle(s scanner.Step) string {
 	return s.Action + " " + s.Package
 }
 
+// waitText says for which packages nothing can be done now, and why.
+func waitText(s scanner.Step) string {
+	return i18n.Tf("Nothing to do yet for %s: %s", s.Package, s.Why)
+}
+
 // StepEffect says what a step brings and how risky it is.
 func StepEffect(s scanner.Step) string {
 	parts := []string{i18n.Tf("closes %d finding(s)", len(s.Fixes))}

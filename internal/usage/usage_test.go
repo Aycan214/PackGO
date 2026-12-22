@@ -52,6 +52,8 @@ func TestVerdicts(t *testing.T) {
 		{"@babel/preset-env", "babel.config.js", "module.exports = {presets: ['@babel/env']}", Used},
 		{"marked", "demo.html", `<script src="node_modules/marked/marked.js"></script>`, Used},
 		{"typescript", "src/a.ts", "let x", Used},
+		{"mocha", "test/a.js", "describe('x', () => {})", Unclear},
+		{"mocha", "src/a.js", "let x", Unused},
 		{"rimraf", "Makefile", "clean:\n\tnpx rimraf dist", Used},
 		{"moment-x", "src/a.js", "require('moment-' + x)", Used},
 	} {
@@ -85,5 +87,40 @@ func TestServerIsNotATool(t *testing.T) {
 		if got[want] != 1 || got["code"]+got["other"]+got["tests"] != 1 {
 			t.Errorf("%s: %v, want one in %s", file, got, want)
 		}
+	}
+}
+
+// Uses that stand somewhere else in the project than in the package that
+// declares it.
+func TestLastLook(t *testing.T) {
+	for name, c := range map[string]struct {
+		file, text string
+		want       Verdict
+	}{
+		"script of another folder":   {"tools/build/x.cs", `File.Copy("../node_modules/leftpad/x.wasm")`, Unclear},
+		"CI job":                     {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: npx leftpad publish\n", Used},
+		"CI job, more in front":      {".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: cd x && npx leftpad\n", Used},
+		"an ordinary word in prose":  {"src/x.go", "// the leftpad of the page", Unused},
+		"another package's name":     {"src/x.go", `"leftpadding"`, Unused},
+		"part of a path":             {"src/x.go", `"@types/leftpad-x"`, Unused},
+		"in quotes in another place": {"src/x.go", `run("leftpad")`, Unclear},
+		"a list of licenses":         {"THIRD-PARTY-NOTICES.json", `{"leftpad": "MIT"}`, Unused},
+		"peer of a member":           {"packages/a/package.json", `{"name": "a", "peerDependencies": {"leftpad": "*"}}`, Unclear},
+	} {
+		r := analyze(t, map[string]string{"package.json": `{"name": "t", "workspaces": ["packages/*"], "dependencies": {"leftpad": "1"}}`, "src/index.js": "", c.file: c.text})
+		if got := r.Uses["leftpad"].Verdict; got != c.want {
+			t.Errorf("%s: verdict %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// Modules that Docusaurus creates are not missing packages.
+func TestMadeUpModules(t *testing.T) {
+	r := analyze(t, map[string]string{
+		"package.json": `{"name": "t", "dependencies": {"@docusaurus/core": "3"}}`,
+		"src/a.js":     "import '@theme/Layout'; import '@docusaurus/Link'; import '@site/x.json'; import '@docusaurus/theme-common'",
+	})
+	if len(r.Missing) != 1 || r.Missing[0].Name != "@docusaurus/theme-common" {
+		t.Errorf("missing: %v", r.Missing)
 	}
 }

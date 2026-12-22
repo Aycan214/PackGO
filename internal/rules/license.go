@@ -113,7 +113,7 @@ func (r *run) licenses() {
 	var none []scanner.PackageRef
 	own := judge(r.OwnLicense)
 	for _, pkg := range r.packages() {
-		if r.scope(pkg) == development || pkg.Source == inventory.FromProject || pkg.Source == inventory.FromPath {
+		if r.scope(pkg) == development || r.buildOnly(pkg) || pkg.Source == inventory.FromProject || pkg.Source == inventory.FromPath {
 			continue
 		}
 		if _, private := r.Facts.Private[pkg]; private && pkg.License == "" {
