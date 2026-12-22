@@ -10,6 +10,9 @@ The first version.
   chain, upkeep, unused and misplaced packages, lock files, licenses.
 - Projects without a lock file: PackGO checks what npm or pnpm noted in
   `node_modules`, or the versions that an install would bring today.
+- What `package.json` asks for and the lock file doesn't have is checked as well, in
+  the versions that an install would bring today. If those can't be worked out, the
+  checks say so instead of looking complete.
 - Unused packages with the reason, also those that only unused files or other
   unused packages need. When something could still load one, it says so.
 - For packages that no code imports, PackGO knows the tools that load them by
@@ -17,6 +20,10 @@ The first version.
   looks for the setting that makes them do so. Without that setting it says so.
 - Follows which files are in use through routes, globs, aliases, pages of
   frameworks and generated code, to find packages that only unused files need.
+- Quick from the first run on: PackGO reads the source code while the public databases
+  answer, asks each of them many things at once but only what the chosen checks need,
+  and keeps the answers for the next run. A service that says it is busy is left alone
+  for a while.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For
   Go, whether the vulnerable package is imported.
