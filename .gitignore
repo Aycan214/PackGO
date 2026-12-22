@@ -1,0 +1,19 @@
+# Internal planning notes and competitor analysis (not published)
+/docs/
+
+# Compiled binaries and reports
+/packgo
+*.exe
+packgo-report-*
+packgo-reports/
+.packgo-backup/
+dist/
+smoke-*/
+coverage.out
+
+# Local settings
+.claude/
+.env
+.env.*
+.vscode/
+.idea/
