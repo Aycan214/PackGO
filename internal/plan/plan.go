@@ -11,7 +11,6 @@ import (
 	"github.com/Aycan214/packgo/internal/facts"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/inventory"
-	"github.com/Aycan214/packgo/internal/registry"
 	"github.com/Aycan214/packgo/internal/rules"
 	"github.com/Aycan214/packgo/internal/scanner"
 	"github.com/Aycan214/packgo/internal/semver"
@@ -26,6 +25,8 @@ type planner struct {
 	// leaving maps packages that go away with an unused one to its step.
 	leaving map[*inventory.Package]string
 	weight  map[string]int
+	open    []*problem // vulnerabilities that need another version
+	behind  *scanner.Finding
 }
 
 // Build makes the plan. The findings get their commands from it too.
@@ -39,6 +40,7 @@ func Build(ctx context.Context, in *rules.Input, findings []scanner.Finding) []s
 	for i := range findings {
 		p.finding(&findings[i])
 	}
+	p.vulns()
 	var out []scanner.Step
 	for _, k := range p.order {
 		s := p.steps[k]
@@ -165,7 +167,7 @@ func (p *planner) finding(f *scanner.Finding) {
 		p.malware(f, pkgs[0])
 	case "vuln.known", "vuln.exploited":
 		if len(pkgs) > 0 && f.Severity > scanner.SeverityInfo {
-			p.vuln(f, pkgs)
+			p.open = append(p.open, &problem{f: f, pkgs: pkgs, safe: p.in.Facts.Safe[facts.Query(pkgs[0])]})
 		}
 	case "vuln.go-version":
 		if f.Fix != nil {
@@ -205,9 +207,7 @@ func (p *planner) other(f *scanner.Finding) {
 	case "lockfile.missing", "lockfile.out-of-sync", "lockfile.untidy":
 		p.add(scanner.Step{Action: "relock", Package: f.URL, Manifest: f.URL, Command: command(f), Why: f.Title}, f)
 	case "upkeep.behind":
-		if m := p.manifest(f.URL); m != nil && m.Ecosystem == inventory.NPM {
-			p.add(scanner.Step{Action: "refresh", Package: i18n.Tf("%d package(s)", len(f.Packages)), Manifest: f.URL, Command: rules.UpdateAll(m), Why: i18n.T("updates that should not break anything")}, f)
-		}
+		p.behind = f
 	}
 }
 
@@ -273,122 +273,6 @@ func (p *planner) deprecated(f *scanner.Finding, pkgs []*inventory.Package) {
 	p.add(scanner.Step{Action: "replace", Package: f.Package.Name, From: f.Package.Version, Manifest: at[0].Manifest.Path, Why: f.Evidence}, f)
 }
 
-// change is one thing to do in a manifest or lock file.
-type change struct {
-	action   string // upgrade, refresh or override
-	manifest *inventory.Manifest
-	dep      *inventory.Dependency
-	pkg      *inventory.Package
-	to       string
-}
-
-func (p *planner) vuln(f *scanner.Finding, pkgs []*inventory.Package) {
-	pkg := pkgs[0]
-	safe := p.in.Facts.Safe[facts.Query(pkg)]
-	if safe == "" || f.Unfixed {
-		p.add(scanner.Step{Action: "wait", Package: pkg.Name, From: pkg.Version, Manifest: f.URL, Why: i18n.T("no fixed version yet")}, f)
-		return
-	}
-	if pkg.Ecosystem == inventory.Go {
-		at := p.in.Graph.Direct(pkg)
-		if len(at) == 0 {
-			return
-		}
-		m, name := at[0].Manifest, at[0].Dep.Name
-		c := rules.GoGet(m, name, safe)
-		f.Fix = &scanner.Fix{Autofix: "review", Command: c}
-		p.add(scanner.Step{Action: "upgrade", Package: name, From: pkg.Version, To: safe, Jump: rules.Jump(pkg.Ecosystem, pkg.Version, safe), Manifest: m.Path, Command: c, Why: f.Evidence}, f)
-		return
-	}
-	var all []change
-	for _, x := range pkgs {
-		cs, ok := p.reach(x, safe, map[*inventory.Package]bool{}, 0)
-		if !ok {
-			m := p.lockOwner(x)
-			cs = []change{{action: "override", manifest: m, pkg: x, to: safe}}
-		}
-		all = append(all, cs...)
-	}
-	for _, c := range all {
-		s := scanner.Step{Action: c.action, Package: pkg.Name, From: pkg.Version, To: safe, Manifest: f.URL, Why: f.Evidence}
-		if c.manifest != nil {
-			s.Manifest = c.manifest.Path
-		}
-		switch c.action {
-		case "upgrade":
-			s.Package, s.From, s.To = c.dep.Name, c.pkg.Version, c.to
-			s.Jump = rules.Jump(c.pkg.Ecosystem, c.pkg.Version, c.to)
-			s.Command = rules.Upgrade(c.manifest, c.dep, c.to)
-			if c.pkg.Name != pkg.Name {
-				s.Why = i18n.Tf("it brings %s along; the newest version no longer needs the vulnerable one", pkg.ID())
-			}
-		case "refresh":
-			s.Jump = rules.Jump(c.pkg.Ecosystem, c.pkg.Version, c.to)
-			s.Package, s.From, s.To = c.pkg.Name, c.pkg.Version, c.to
-			s.Command = rules.Refresh(c.manifest, c.pkg.Name, p.rootName(c.pkg))
-			s.Manifest = c.pkg.Lock.Path
-		case "override":
-			s.Jump = rules.Jump(c.pkg.Ecosystem, c.pkg.Version, c.to)
-			s.Command = rules.Override(c.manifest, c.pkg.Name, c.to)
-			s.Why = i18n.Tf("%s asks for the vulnerable version and no release of it asks for a newer one", p.parentName(c.pkg))
-		}
-		old := p.add(s, f)
-		// The same package can need a higher version for another finding.
-		if compare(old.To, s.To) < 0 {
-			old.To, old.Jump, old.Command = s.To, s.Jump, s.Command
-		}
-		if f.Fix == nil {
-			f.Fix = &scanner.Fix{Autofix: "review", Command: old.Command}
-		}
-	}
-}
-
-func compare(a, b string) int { c, _ := semver.Compare(a, b); return c }
-
-// reach finds what has to change so that a package can move to a version. ok
-// is false if a parent insists on the old one.
-func (p *planner) reach(pkg *inventory.Package, want string, busy map[*inventory.Package]bool, depth int) (out []change, ok bool) {
-	if busy[pkg] || depth > 6 || p.ctx.Err() != nil {
-		return nil, false
-	}
-	busy[pkg] = true
-	defer delete(busy, pkg)
-	refresh := false
-	for _, d := range p.in.Graph.Direct(pkg) {
-		if d.Dep.Group == inventory.Peer {
-			continue
-		}
-		if fits(want, d.Dep.Range) {
-			refresh = true
-			continue
-		}
-		out = append(out, change{"upgrade", d.Manifest, d.Dep, pkg, want})
-	}
-	for _, up := range p.in.Graph.Parents(pkg) {
-		if fits(want, up.Edge.Range) {
-			refresh = true
-			continue
-		}
-		// Does the parent's newest version still ask for the old one?
-		latest := p.latest(up.Package.Name)
-		if latest == nil || compare(latest.Version, up.Package.Version) <= 0 {
-			return nil, false
-		}
-		if rng, needs := latest.Deps[pkg.Name]; needs && !p.allows(pkg.Name, rng, want) {
-			return nil, false
-		}
-		more, good := p.reach(up.Package, latest.Version, busy, depth+1)
-		if !good {
-			return nil, false
-		}
-		out = append(out, more...)
-	}
-	if refresh {
-		out = append(out, change{"refresh", p.lockOwner(pkg), nil, pkg, want})
-	}
-	return out, len(out) > 0
-}
-
 func fits(version, rng string) bool {
 	rng = strings.TrimPrefix(rng, "npm:")
 	if i := strings.LastIndexByte(rng, '@'); i > 0 {
@@ -398,59 +282,15 @@ func fits(version, rng string) bool {
 	return ok && match
 }
 
-// allows reports whether a range picks a version that is not older than want.
-func (p *planner) allows(name, rng, want string) bool {
-	if fits(want, rng) {
-		return true
-	}
-	releases, err := p.in.Facts.Client.Releases(p.ctx, inventory.NPM, name)
-	if err != nil {
-		return false
-	}
-	x, ok := semver.ParseRange(rng)
-	if !ok {
-		return false
-	}
-	var versions []string
-	for _, r := range releases {
-		versions = append(versions, r.Version)
-	}
-	best := x.Max(versions)
-	return best != "" && compare(best, want) >= 0
-}
+func compare(a, b string) int { c, _ := semver.Compare(a, b); return c }
 
-func (p *planner) latest(name string) *registry.NPMVersion {
-	if v := p.in.Facts.Latest[name]; v != nil {
-		return v
-	}
-	v, err := p.in.Facts.Client.NPMVersion(p.ctx, name, "latest")
-	if err != nil {
-		return nil
-	}
-	p.in.Facts.Latest[name] = v
-	return v
-}
-
-func (p *planner) lockOwner(pkg *inventory.Package) *inventory.Manifest {
+// lockOwner is the manifest next to a lock file.
+func (p *planner) lockOwner(l *inventory.Lockfile) *inventory.Manifest {
 	var best *inventory.Manifest
 	for _, m := range p.in.Project.Manifests {
-		if m.Lock == pkg.Lock && (best == nil || len(m.Dir) < len(best.Dir)) {
+		if m.Lock == l && (best == nil || len(m.Dir) < len(best.Dir)) {
 			best = m
 		}
 	}
 	return best
-}
-
-func (p *planner) rootName(pkg *inventory.Package) string {
-	if path := p.in.Graph.Path(pkg); len(path) > 0 {
-		return path[0].Name
-	}
-	return pkg.Name
-}
-
-func (p *planner) parentName(pkg *inventory.Package) string {
-	if ups := p.in.Graph.Parents(pkg); len(ups) > 0 {
-		return ups[0].Package.ID()
-	}
-	return pkg.ID()
 }

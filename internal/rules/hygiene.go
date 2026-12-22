@@ -255,37 +255,21 @@ func in(m *inventory.Manifest, command string) string {
 // Tidy is the command that puts go.mod in order.
 func Tidy(m *inventory.Manifest) string { return in(m, "go mod tidy") }
 
-// GoGet is the command that moves a module to a version.
-func GoGet(m *inventory.Manifest, name, version string) string {
-	return in(m, "go get "+name+"@"+version)
+// GoGet is the command that moves modules to a version, each as
+// "module@version".
+func GoGet(m *inventory.Manifest, mods ...string) string {
+	return in(m, "go get "+strings.Join(mods, " "))
 }
 
 // Upgrade is the command that moves a declared package to a version.
 func Upgrade(m *inventory.Manifest, d *inventory.Dependency, version string) string {
 	if m.Ecosystem == inventory.Go {
-		return GoGet(m, d.Name, version)
+		return GoGet(m, d.Name+"@"+version)
 	}
 	if d.Group == inventory.Dev {
 		return AddDev(m, d.Name, version)
 	}
 	return Add(m, d.Name, version)
-}
-
-// Refresh is the command that moves a package within the ranges that are
-// already declared. root is the declared package that brings it along.
-func Refresh(m *inventory.Manifest, name, root string) string {
-	switch Manager(m) {
-	case "yarn":
-		if berry(m) {
-			return "yarn up --recursive " + name
-		}
-		return "yarn upgrade " + root // Yarn 1 only knows declared packages
-	case "pnpm":
-		return "pnpm update --recursive --depth Infinity " + name
-	case "bun":
-		return "bun update " + root
-	}
-	return "npm update " + name
 }
 
 // UpdateAll is the command that updates everything within its range.
@@ -295,22 +279,23 @@ func UpdateAll(m *inventory.Manifest) string {
 		if berry(m) {
 			return "yarn up --recursive '*'"
 		}
-		return "yarn upgrade"
+		return in(m, "yarn upgrade")
 	case "pnpm":
-		return "pnpm update --recursive"
+		return in(m, "pnpm update --recursive")
 	case "bun":
-		return "bun update"
+		return in(m, "bun update")
 	}
-	return "npm update"
+	return in(m, "npm update")
 }
 
-// Override says how to force a version on packages that ask for an older one.
-func Override(m *inventory.Manifest, name, version string) string {
+// Override says how to force versions on packages that ask for older ones.
+// entries are JSON members, "name": "range".
+func Override(m *inventory.Manifest, entries string) string {
 	switch Manager(m) {
 	case "yarn":
-		return i18n.Tf("in package.json: %s", `"resolutions": {"`+name+`": "^`+version+`"}`)
+		return i18n.Tf("in package.json: %s", `"resolutions": {`+entries+`}`)
 	case "pnpm":
-		return i18n.Tf("in pnpm-workspace.yaml: %s", `overrides: {"`+name+`": "^`+version+`"}`)
+		return i18n.Tf("in pnpm-workspace.yaml: %s", `overrides: {`+entries+`}`)
 	}
-	return i18n.Tf("in package.json: %s", `"overrides": {"`+name+`": "^`+version+`"}`)
+	return i18n.Tf("in package.json: %s", `"overrides": {`+entries+`}`)
 }

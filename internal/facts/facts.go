@@ -282,6 +282,14 @@ func (f *Facts) GoVersion(ctx context.Context, version string) ([]*advisory.Vuln
 	return found[q], err
 }
 
+// Lookup asks for the vulnerabilities of further versions.
+func (f *Facts) Lookup(ctx context.Context, qs []advisory.Query) (map[advisory.Query][]*advisory.Vuln, error) {
+	return (&advisory.Client{H: f.h}).Lookup(ctx, qs)
+}
+
+// Prerelease reports whether a version is a preview.
+func Prerelease(eco inventory.Ecosystem, v string) bool { return prerelease(eco, v) }
+
 // safe finds the nearest release that fixes everything known. The fixed
 // version of one advisory can have the next one, so every candidate is looked
 // up again.

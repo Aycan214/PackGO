@@ -26,9 +26,14 @@ var (
 	// notShipped are folders whose code is copied or run somewhere else, so
 	// its imports say nothing about this project's dependencies.
 	notShipped = regexp.MustCompile(`(?i)(^|/)(templates?|boilerplates?|examples?|samples?|demos?|scaffolds?|skeletons?|blueprints|generators|playgrounds?|docs|public|static|assets|\.[a-z][^/]*)/`)
-	configFile = regexp.MustCompile(`(?i)(^|/)\.[a-z0-9_-]+rc(\.[a-z0-9]+)?$|\.(config|conf|workspace|setup)\.[a-z0-9.]+$|(^|/)(webpack|rollup|vite|vitest|jest|babel|karma|gulpfile|gruntfile|esbuild|tsup|postcss|tailwind|metro|craco|protractor|wdio|ecosystem|knexfile|next|nuxt|svelte|astro|angular|nx|turbo|lerna|project|nest-cli|tsconfig|jsconfig|app|vercel|netlify|firebase|capacitor|cypress|playwright|deno|biome|oxlint|serverless|template|dangerfile|commitlint|cspell|typedoc|knip|release|mocha|ava|nyc|c8|wallaby|docusaurus|sidebars|gatsby-[a-z]+|electron-builder|forge|expo|eas|components|api-extractor|codegen|sanity|plopfile|server|quasar|ember-cli-build|testem|stylelint|eslint|prettier)([._-][a-z0-9._-]+)?\.(js|cjs|mjs|ts|cts|mts|json|json5|jsonc|ya?ml|toml)$`)
+	configFile = regexp.MustCompile(`(?i)(^|/)\.[a-z0-9_-]+rc(\.[a-z0-9]+)?$|\.(config|conf|workspace|setup)\.[a-z0-9.]+$|(^|/)(webpack|rollup|vite|vitest|jest|babel|karma|gulpfile|gruntfile|esbuild|tsup|postcss|tailwind|metro|craco|protractor|wdio|ecosystem|knexfile|commitlint|dangerfile|gatsby-[a-z]+|plopfile|sidebars|ember-cli-build|testem|stylelint|eslint|prettier)([._-][a-z0-9._-]+)?\.(js|cjs|mjs|ts|cts|mts|json|json5|jsonc|ya?ml|toml)$|(^|/)(next|nuxt|svelte|astro|angular|nx|turbo|lerna|project|nest-cli|tsconfig|jsconfig|app|vercel|netlify|firebase|capacitor|cypress|playwright|deno|biome|oxlint|serverless|template|cspell|typedoc|knip|release|mocha|ava|nyc|c8|wallaby|docusaurus|electron-builder|forge|expo|eas|components|api-extractor|codegen|sanity|server|quasar)([._-][a-z0-9._-]+)?\.(json|json5|jsonc|ya?ml|toml)$`)
 	configDir  = regexp.MustCompile(`(?i)(^|/)(scripts?|tools?|tasks|build|gulp|grunt|webpack|\.storybook|\.config|config|configs|\.changeset|\.vscode|\.devcontainer)/`)
-	shellFile  = regexp.MustCompile(`(?i)\.(sh|bash|zsh|fish|ps1|cmd|bat|mk)$|(^|/)(Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Procfile|Jenkinsfile|Vagrantfile|Rakefile|Taskfile)([._-][^/]*)?$|(^|/)\.(husky|github|circleci|gitlab|buildkite)/|(^|/)(\.gitlab-ci|\.travis|azure-pipelines|bitbucket-pipelines|cloudbuild|appveyor|\.pre-commit-config|lefthook|docker-compose|compose)[^/]*\.ya?ml$`)
+	// vagueDir are folders that hold helpers in one project and code that runs
+	// in production in the next: config/passport.js of an Express server.
+	// Their imports count as a use, but not as one of either kind.
+	vagueDir  = regexp.MustCompile(`(?i)(^|/)(scripts?|tools?|tasks|build|config|configs)/|(^|/)(src|lib|app|server|backend|api)/(.*/)?(testing|integration|perf|mocks|stories|fixtures?|bench|benchmarks?|specs?|test-utils)/`)
+	sourceDir = regexp.MustCompile(`(^|/)(src|lib)/`)
+	shellFile = regexp.MustCompile(`(?i)\.(sh|bash|zsh|fish|ps1|cmd|bat|mk)$|(^|/)(Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Procfile|Jenkinsfile|Vagrantfile|Rakefile|Taskfile)([._-][^/]*)?$|(^|/)\.(husky|github|circleci|gitlab|buildkite)/|(^|/)(\.gitlab-ci|\.travis|azure-pipelines|bitbucket-pipelines|cloudbuild|appveyor|\.pre-commit-config|lefthook|docker-compose|compose)[^/]*\.ya?ml$`)
 	// Files that list package names without using them.
 	listFile = regexp.MustCompile(`(?i)(^|/)(renovate|\.renovaterc|dependabot|\.ncurc|\.syncpackrc|cgmanifest|third[-_]party[^/]*|licen[cs]es?|notice|authors|contributors|changelog|history|allstar|\.packgo)[^/]*$`)
 	lockFile = regexp.MustCompile(`(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|go\.sum|go\.mod|go\.work(\.sum)?|composer\.(json|lock)|Gemfile(\.lock)?|poetry\.lock|Cargo\.(toml|lock)|deno\.lock|package\.json)$`)
@@ -53,7 +58,7 @@ func classify(p string) fileKind {
 			return kindTest
 		}
 		return kindData
-	case configFile.MatchString(p):
+	case configFile.MatchString(p) && !(jsimports.Handles(p) && sourceDir.MatchString(p) && !strings.Contains(path.Base(p), ".conf")):
 		return kindConfig
 	case jsimports.Handles(p):
 		if testDir.MatchString(p) {

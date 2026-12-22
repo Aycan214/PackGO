@@ -368,6 +368,8 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 			switch {
 			case i.Type || i.Kind == jsimports.Reference:
 				note(&u.Types, at(i.Line))
+			case support && vagueDir.MatchString(s.file.Path) && !testFile.MatchString(s.file.Path):
+				u.other(at(i.Line), "import")
 			case support || i.Kind == jsimports.Mock:
 				note(&u.Tests, at(i.Line))
 			default:

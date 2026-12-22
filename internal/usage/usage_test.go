@@ -75,3 +75,15 @@ func TestMissingAndAliases(t *testing.T) {
 		t.Errorf("missing = %+v", r.Missing)
 	}
 }
+
+// An Express server keeps production code in server.js and config/. Both
+// names once counted as settings of a tool, and the packages as test-only.
+func TestServerIsNotATool(t *testing.T) {
+	for file, want := range map[string]string{"backend/server.js": "code", "app.js": "code", "config/passport.js": "other", "src/integration/pay.ts": "other", "src/a.test.js": "tests", "gulpfile.js": "tests", "next.config.js": "tests"} {
+		u := analyze(t, map[string]string{"package.json": `{"name": "t", "dependencies": {"morgan": "1"}}`, file: "import m from 'morgan'"}).Uses["morgan"]
+		got := map[string]int{"code": len(u.Code), "other": len(u.Other), "tests": len(u.Tests)}
+		if got[want] != 1 || got["code"]+got["other"]+got["tests"] != 1 {
+			t.Errorf("%s: %v, want one in %s", file, got, want)
+		}
+	}
+}

@@ -261,7 +261,8 @@ type Key struct {
 	Name, Version string
 }
 
-const batch = 500
+// batch is the most deps.dev answers in one page.
+const batch = 100
 
 // Infos asks for many versions at once.
 func (c *Client) Infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
@@ -361,6 +362,36 @@ func (c *Client) infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
 	return out, nil
 }
 
+// Tree returns every version that a fresh install of one npm package brings
+// today, itself included, by name.
+func (c *Client) Tree(ctx context.Context, name, version string) (map[string][]string, error) {
+	var out map[string][]string
+	err := c.H.GetJSON(ctx, httpx.Request{
+		URL: "https://api.deps.dev/v3alpha/systems/npm/packages/" + url.PathEscape(name) + "/versions/" + url.PathEscape(version) + ":dependencies", TTL: day,
+		Reduce: func(data []byte) ([]byte, error) {
+			var a struct {
+				Nodes []struct {
+					VersionKey struct{ Name, Version string } `json:"versionKey"`
+				} `json:"nodes"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(data, &a); err != nil {
+				return nil, err
+			}
+			if a.Error != "" || len(a.Nodes) == 0 {
+				return nil, errors.New("deps.dev could not work out the tree")
+			}
+			tree := map[string][]string{}
+			for _, n := range a.Nodes {
+				if k := n.VersionKey; !slices.Contains(tree[k.Name], k.Version) {
+					tree[k.Name] = append(tree[k.Name], k.Version)
+				}
+			}
+			return json.Marshal(tree)
+		}}, &out)
+	return out, err
+}
+
 // Repo is the state of a source repository, from the OpenSSF Scorecard data
 // in deps.dev.
 type Repo struct {
@@ -379,7 +410,7 @@ func (c *Client) Repos(ctx context.Context, ids []string) (map[string]Repo, erro
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	out := map[string]Repo{}
-	for chunk := range slices.Chunk(ids, 200) {
+	for chunk := range slices.Chunk(ids, batch) {
 		type request struct {
 			Key struct {
 				ID string `json:"id"`

@@ -81,7 +81,9 @@ func (r *run) unsynced(m *inventory.Manifest) []scanner.PackageRef {
 		}
 		return out
 	}
-	imp := m.Lock.Importers[m.Dir]
+	// The lock file names folders relative to its own.
+	at := strings.TrimSuffix(strings.TrimSuffix(m.Lock.Path, m.Lock.Kind), "/")
+	imp := m.Lock.Importers[strings.TrimPrefix(strings.TrimPrefix(m.Dir, at), "/")]
 	for _, d := range m.Deps {
 		if d.Group == inventory.Peer || d.Source != inventory.FromRegistry || d.Range == "" {
 			continue
