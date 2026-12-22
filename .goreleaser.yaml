@@ -1,0 +1,81 @@
+version: 2
+
+project_name: packgo
+
+# No `go mod tidy` here: a release must build exactly what was committed.
+before:
+  hooks:
+    - go test ./...
+
+builds:
+  - id: packgo
+    main: .
+    binary: packgo
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/Aycan214/packgo/internal/version.Version={{.Tag}}
+
+archives:
+  - id: packgo-archive
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - THIRD_PARTY_NOTICES.md
+  # The bare executables as well, under names without the version, so
+  # https://github.com/Aycan214/packgo/releases/latest/download/packgo_windows_amd64.exe
+  # always fetches the newest one: download, double-click, done.
+  - id: packgo-binary
+    formats:
+      - binary
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+
+checksum:
+  name_template: checksums.txt
+
+# Release notes come from the tag's section of CHANGELOG.md: release.yml
+# passes it with --release-notes, which replaces the generated changelog.
+# (changelog.disable would skip that file too and leave the notes empty.)
+
+homebrew_casks:
+  - name: packgo
+    ids:
+      - packgo-archive
+    binaries:
+      - packgo
+    skip_upload: "{{ if not .Env.HOMEBREW_TAP_GITHUB_TOKEN }}true{{ end }}"
+    repository:
+      owner: Aycan214
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/Aycan214/packgo
+    description: "Keeps the packages of a project healthy: finds vulnerable, malicious, unused, abandoned and outdated npm and Go packages, and says what to do first"
+
+scoops:
+  - name: packgo
+    ids:
+      - packgo-archive
+    skip_upload: "{{ if not .Env.HOMEBREW_TAP_GITHUB_TOKEN }}true{{ end }}"
+    repository:
+      owner: Aycan214
+      name: scoop-bucket
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    homepage: https://github.com/Aycan214/packgo
+    description: "Keeps the packages of a project healthy: finds vulnerable, malicious, unused, abandoned and outdated npm and Go packages, and says what to do first"

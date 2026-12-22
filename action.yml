@@ -1,0 +1,103 @@
+name: PackGO Package Check
+description: 'Find vulnerable, malicious, unused, abandoned and outdated npm and Go packages, and what to do about them first.'
+author: Larch Studios
+branding:
+  icon: package
+  color: green
+
+inputs:
+  path:
+    description: 'Folder of the project.'
+    default: "."
+  lang:
+    description: 'Report language: en or tr.'
+    default: ""
+  fail-on:
+    description: 'Fail the job when a finding at this severity or above exists (critical, high, medium, low, info), or "none".'
+    default: high
+  baseline:
+    description: 'A packgo JSON report from before: what it lists does not fail the job.'
+    default: ""
+  args:
+    description: 'Extra packgo arguments, e.g. "--skip license --cooldown 7d". Split on spaces.'
+    default: ""
+  version:
+    description: 'PackGO release to use, e.g. v0.1.0. Defaults to the version of this action, or the latest release.'
+    default: ""
+  comment:
+    description: 'Post the result as a pull request comment, updated on every run. Needs `pull-requests: write`.'
+    default: "true"
+  upload-sarif:
+    description: 'Send the findings to GitHub code scanning. Needs `security-events: write`.'
+    default: "true"
+  annotations:
+    description: 'Show the findings on the changed lines of the pull request: true, false, or auto (only in private repositories, where code scanning may not be available).'
+    default: auto
+  token:
+    description: 'Token for the pull request comment and the release download.'
+    default: ${{ github.token }}
+  binary:
+    description: 'Path to a packgo binary to use instead of a release (for testing PackGO itself).'
+    default: ""
+
+outputs:
+  score:
+    description: 'Package health score (0-100).'
+    value: ${{ steps.scan.outputs.score }}
+  verdict:
+    description: 'ready, needs-work, not-ready or incomplete.'
+    value: ${{ steps.scan.outputs.verdict }}
+  exit-code:
+    description: 'Exit code (0 ok, 1 the gate failed, 2 error or nothing checked).'
+    value: ${{ steps.scan.outputs.exit-code }}
+  report-dir:
+    description: 'Folder with packgo-report.json, .md and .sarif.'
+    value: ${{ steps.scan.outputs.report-dir }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install PackGO
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+        INPUT_BINARY: ${{ inputs.binary }}
+        ACTION_REF: ${{ github.action_ref }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/action/install.sh"
+
+    - name: Check
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_LANG: ${{ inputs.lang }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_ARGS: ${{ inputs.args }}
+        INPUT_SARIF: ${{ inputs.upload-sarif }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+      run: bash "$GITHUB_ACTION_PATH/action/scan.sh"
+
+    - name: Comment on the pull request
+      if: inputs.comment == 'true' && steps.scan.outputs.markdown != ''
+      continue-on-error: true # a fork's read-only token can't comment
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        REPORT_MD: ${{ steps.scan.outputs.markdown }}
+      run: bash "$GITHUB_ACTION_PATH/action/comment.sh"
+
+    - name: Upload findings to code scanning
+      if: inputs.upload-sarif == 'true' && steps.scan.outputs.sarif != ''
+      continue-on-error: true # code scanning needs security-events: write (and GHAS on private repos)
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: packgo
+
+    - name: Gate
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit-code }}
+      run: exit "${CODE:-2}"

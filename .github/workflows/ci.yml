@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  systems:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      - name: Test
+        run: go test -count=1 ./...
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          # The newest Go release, so binaries and govulncheck get every
+          # standard-library security fix (go.mod only sets the minimum).
+          go-version: stable
+          check-latest: true
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "Run gofmt -w on:"; echo "$unformatted"; exit 1
+          fi
+
+      - name: Check go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -count=1 ./...
+
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+      - name: Build
+        run: go build -o packgo .
+
+      # End to end, with the real public services: weak packages fail the
+      # gate, a lock file nobody can read is not a pass, and a folder without
+      # packages is an error.
+      - name: Smoke test
+        run: |
+          set +e
+          ./packgo testdata/weak --fail-on high --output-format json,sarif --output-dir smoke-weak
+          test $? -eq 1 || exit 1
+          jq -e '[.findings[].rule_id] | index("vuln.known") and index("hygiene.unused") and index("upkeep.deprecated")' smoke-weak/packgo-report.json || exit 1
+          jq -e '[.plan[].action] | index("remove")' smoke-weak/packgo-report.json || exit 1
+          ./packgo testdata/go --fail-on high --output-format json --output-dir smoke-go
+          test $? -eq 1 || exit 1
+          jq -e '[.findings[] | select(.rule_id == "hygiene.unused") | .package.name] == ["github.com/google/uuid"]' smoke-go/packgo-report.json || exit 1
+          ./packgo testdata/broken --fail-on critical --output-format json --output-dir smoke-broken
+          test $? -eq 1 || exit 1
+          jq -e '.readiness.verdict == "incomplete"' smoke-broken/packgo-report.json || exit 1
+          ./packgo .github
+          test $? -eq 2 || exit 1
+          ./packgo testdata/weak --offline --only vuln --fail-on high > /dev/null
+          test $? -eq 1 || exit 1
+
+      - name: Repair and undo
+        run: |
+          cp -r testdata/weak "$RUNNER_TEMP/weak"
+          ./packgo fix "$RUNNER_TEMP/weak" --write
+          ! grep -q left-pad "$RUNNER_TEMP/weak/package.json" "$RUNNER_TEMP/weak/package-lock.json"
+          (cd "$RUNNER_TEMP/weak" && npm ci --ignore-scripts)
+          ./packgo undo "$RUNNER_TEMP/weak"
+          diff testdata/weak/package.json "$RUNNER_TEMP/weak/package.json"
+          diff testdata/weak/package-lock.json "$RUNNER_TEMP/weak/package-lock.json"
+
+      - name: PackGO on itself
+        run: ./packgo . --fail-on high
+
+      - name: Fuzz the JavaScript reader
+        run: go test -run '^$' -fuzz FuzzScan -fuzztime 30s ./internal/jsimports
+
+  action:
+    # The GitHub Action (action.yml) itself, with a binary built here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          check-latest: true
+
+      - run: go build -o "$RUNNER_TEMP/packgo-test" .
+
+      - id: check
+        uses: ./
+        with:
+          path: testdata/broken
+          fail-on: none
+          binary: ${{ runner.temp }}/packgo-test
+          comment: "false"
+          upload-sarif: "false"
+
+      - name: Check the action's outputs
+        env:
+          VERDICT: ${{ steps.check.outputs.verdict }}
+          CODE: ${{ steps.check.outputs.exit-code }}
+          DIR: ${{ steps.check.outputs.report-dir }}
+        run: |
+          test "$CODE" = 0
+          test "$VERDICT" = incomplete
+          test -s "$DIR/packgo-report.md"
