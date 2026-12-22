@@ -48,7 +48,9 @@ type File struct {
 	Strings    []Literal
 	Unresolved []Unresolved
 	Comments   []Literal
-	JSX        bool // it has JSX, which the compiler turns into react calls
+	// Installed are paths into node_modules, as HTML and CSS use them.
+	Installed []Literal
+	JSX       bool // it has JSX, which the compiler turns into react calls
 }
 
 var codeExt = map[string]bool{".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".mjs": true, ".cjs": true, ".mts": true, ".cts": true, ".es6": true}
@@ -80,10 +82,16 @@ func Scan(name string, src []byte) File {
 		f.code(text, 1)
 		f.JSX = ext == ".jsx" || ext == ".tsx" || (ext == ".js" && jsxClose.MatchString(text))
 	}
+	if !codeExt[ext] && strings.Contains(text, "node_modules/") {
+		for _, m := range installed.FindAllStringSubmatchIndex(text, -1) {
+			f.Installed = append(f.Installed, Literal{text[m[2]:m[3]], lineAt(text, m[0])})
+		}
+	}
 	return f
 }
 
 var (
+	installed      = regexp.MustCompile(`node_modules/([@\w][\w./@~-]*)`)
 	jsxClose       = regexp.MustCompile(`</[A-Za-z][\w.]*>|/>`)
 	scriptTag      = regexp.MustCompile(`(?is)<script\b([^>]*)>(.*?)</script\s*>`)
 	styleTag       = regexp.MustCompile(`(?is)<style\b[^>]*>(.*?)</style\s*>`)

@@ -1,0 +1,692 @@
+// Package usage decides whether a project needs the packages it declares.
+//
+// "Not used" is the claim with which tools of this kind lose their users'
+// trust, so it is only made after every place that can name a package was
+// looked at: imports, scripts and CI files, configuration (with the short
+// names tools allow), other packages that need it, and plain mentions.
+package usage
+
+import (
+	"context"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/Aycan214/packgo/internal/inventory"
+	"github.com/Aycan214/packgo/internal/jsimports"
+	"github.com/Aycan214/packgo/internal/project"
+)
+
+// Place is a spot in the project.
+type Place struct {
+	File string `json:"file"`
+	Line int    `json:"line,omitempty"`
+}
+
+// Verdict is what the evidence says about a declared package.
+type Verdict int
+
+const (
+	Used Verdict = iota
+	// Unused: its name stands nowhere but in the manifest and lock file.
+	Unused
+	// ProbablyUnused: only documentation or a comment mentions it, or the
+	// project loads some modules by computed names.
+	ProbablyUnused
+	// Unclear: something names it, but PackGO can't tell whether that is a use.
+	Unclear
+)
+
+// Use is everything known about how a declared package is used.
+type Use struct {
+	Dep *inventory.Dependency
+	// Code are imports from the project's own code, Types imports of types
+	// only, Tests imports from tests, stories and configuration.
+	Code, Types, Tests []Place
+	// Other is a use without an import; Why explains it.
+	Other []Place
+	Why   string
+	// Mentions are places that name it without clearly using it.
+	Mentions []Place
+	// Docs are mentions in documentation and comments.
+	Docs    []Place
+	Verdict Verdict
+	// Reason explains the verdict in a sentence, for Unclear and
+	// ProbablyUnused. Args belong to it.
+	Reason string
+	Args   []any
+}
+
+// Missing is a package the code imports without declaring it.
+type Missing struct {
+	Name   string
+	Places []Place
+	// Locked is the version another package happens to bring along.
+	Locked *inventory.Package
+	// Unsure says why it may be something else than a package.
+	Unsure string
+}
+
+// Result is the usage of one manifest.
+type Result struct {
+	Manifest *inventory.Manifest
+	Uses     map[string]*Use
+	Missing  []Missing
+	// Sources is how many code files were read.
+	Sources int
+	// Computed is the first require() or import() with a computed name.
+	Computed *Place
+	// Bundler is the tool that packs the code, which makes the difference
+	// between dependencies and devDependencies unimportant.
+	Bundler string
+}
+
+// Options adds what the registry knows and the lock file may not.
+type Options struct {
+	// Bins returns the commands of a package version; ok is false if unknown.
+	Bins func(*inventory.Package) (names []string, ok bool)
+}
+
+type analysis struct {
+	p       *inventory.Project
+	t       *project.Tree
+	opts    Options
+	byDir   map[string]*inventory.Manifest
+	results map[*inventory.Manifest]*Result
+	// own are the names of the project's packages.
+	own     map[string]bool
+	skipped map[string]bool // folders of example manifests
+	bases   map[string]bool // names of folders and files, without extension
+	aliases map[string]bool // first segments of path aliases
+	locked  map[string]*inventory.Package
+	index   map[*inventory.Manifest]*index
+	// anywhere is one import of a package from any file of the project.
+	anywhere map[string]Place
+	byName   map[string]*inventory.Manifest
+}
+
+// index speeds up the questions asked for every string of every file.
+type index struct {
+	bins   map[string]*Use // by command
+	shorts map[string][]shortUse
+}
+
+type shortUse struct {
+	tool string
+	use  *Use
+}
+
+// scanned is what one file contributed.
+type scanned struct {
+	file  project.File
+	code  jsimports.File
+	words []word // from files that are not code
+	kind  fileKind
+}
+
+// AnalyzeNPM works out the usage of every package.json.
+func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts Options) (map[*inventory.Manifest]*Result, error) {
+	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, byName: map[string]*inventory.Manifest{}}
+	for _, m := range p.Manifests {
+		if m.Ecosystem != inventory.NPM || m.Problem != "" {
+			continue
+		}
+		a.byDir[m.Dir] = m
+		a.own[m.Name] = true
+		a.byName[m.Name] = m
+		r := &Result{Manifest: m, Uses: map[string]*Use{}}
+		for _, d := range m.Deps {
+			r.Uses[d.Name] = &Use{Dep: d}
+		}
+		a.results[m] = r
+	}
+	if len(a.byDir) == 0 {
+		return a.results, nil
+	}
+	for m, r := range a.results {
+		x := &index{bins: map[string]*Use{}, shorts: map[string][]shortUse{}}
+		for _, d := range m.Deps {
+			u := r.Uses[d.Name]
+			for _, b := range a.bins(d) {
+				if x.bins[b] == nil {
+					x.bins[b] = u
+				}
+			}
+			for _, s := range shortNames(d.Name) {
+				x.shorts[s.text] = append(x.shorts[s.text], shortUse{s.tool, u})
+			}
+		}
+		a.index[m] = x
+	}
+	for _, s := range p.Skipped {
+		if path.Base(s) == "package.json" {
+			a.skipped[folder(s)] = true
+		}
+	}
+	for _, l := range p.Locks {
+		for _, pkg := range l.Packages {
+			if pkg.Ecosystem == inventory.NPM && a.locked[pkg.Name] == nil {
+				a.locked[pkg.Name] = pkg
+			}
+		}
+	}
+	for _, f := range t.Files {
+		for d := f.Path; d != "" && d != "."; d = path.Dir(d) {
+			base := path.Base(d)
+			if i := strings.IndexByte(base, '.'); i > 0 {
+				base = base[:i]
+			}
+			if a.bases[base] {
+				if d != f.Path {
+					break // its parents are in as well
+				}
+				continue
+			}
+			a.bases[base] = true
+		}
+	}
+	files, err := a.scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range files {
+		a.collectAliases(s)
+	}
+	missing := map[*inventory.Manifest]map[string]*Missing{}
+	for _, s := range files {
+		a.file(s, missing)
+	}
+	for _, m := range p.Manifests {
+		if r := a.results[m]; r != nil {
+			a.manifest(r)
+		}
+	}
+	tools := a.toolFiles()
+	for _, m := range p.Manifests {
+		if r := a.results[m]; r != nil {
+			a.implied(r, tools)
+		}
+	}
+	for m, r := range a.results {
+		a.decide(r)
+		for _, miss := range missing[m] {
+			r.Missing = append(r.Missing, *miss)
+		}
+		slices.SortFunc(r.Missing, func(x, y Missing) int { return strings.Compare(x.Name, y.Name) })
+	}
+	return a.results, nil
+}
+
+func folder(file string) string {
+	if d := path.Dir(file); d != "." {
+		return d
+	}
+	return ""
+}
+
+// scan reads the files with a few workers.
+func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
+	var list []project.File
+	for _, f := range a.t.Files {
+		if classify(f.Path) != kindSkip {
+			list = append(list, f)
+		}
+	}
+	out := make([]*scanned, len(list))
+	names := map[string]bool{} // every name worth finding in plain text
+	for _, m := range a.byDir {
+		for _, d := range m.Deps {
+			names[d.Name] = true
+			for _, b := range a.bins(d) {
+				names[b] = true
+			}
+			for _, s := range shortNames(d.Name) {
+				names[s.text] = true
+			}
+		}
+	}
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for range 4 {
+		wg.Go(func() {
+			for i := range next {
+				f := list[i]
+				data, err := a.t.Source(f)
+				if err != nil || data == nil || isBinary(data) {
+					continue
+				}
+				s := &scanned{file: f, kind: classify(f.Path)}
+				if jsimports.Handles(f.Path) {
+					s.code = jsimports.Scan(f.Path, data)
+				} else {
+					s.words = findWords(string(data), names)
+				}
+				out[i] = s
+			}
+		})
+	}
+	for i := range list {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	return slices.DeleteFunc(out, func(s *scanned) bool { return s == nil }), ctx.Err()
+}
+
+func isBinary(data []byte) bool {
+	return strings.IndexByte(string(data[:min(len(data), 4096)]), 0) >= 0
+}
+
+// owners returns the manifest a file belongs to and those above it, nearest
+// first. example is true if the file belongs to test data or an example with
+// a package.json of its own.
+func (a *analysis) owners(file string) (list []*inventory.Manifest, example bool) {
+	for d := folder(file); ; d = folder(d) {
+		if m := a.byDir[d]; m != nil {
+			list = append(list, m)
+		} else if a.skipped[d] && len(list) == 0 {
+			example = true
+		}
+		if d == "" {
+			return list, example
+		}
+	}
+}
+
+func (a *analysis) use(ms []*inventory.Manifest, name string) *Use {
+	for _, m := range ms {
+		if u := a.results[m].Uses[name]; u != nil {
+			return u
+		}
+	}
+	return nil
+}
+
+func typesName(name string) string {
+	return "@types/" + strings.Replace(strings.TrimPrefix(name, "@"), "/", "__", 1)
+}
+
+const maxPlaces = 50
+
+func note(list *[]Place, p Place) {
+	if len(*list) < maxPlaces {
+		*list = append(*list, p)
+	}
+}
+
+func (u *Use) other(p Place, why string) {
+	note(&u.Other, p)
+	if u.Why == "" {
+		u.Why = why
+	}
+}
+
+// file adds the evidence of one file.
+func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*Missing) {
+	for _, i := range s.code.Imports {
+		name := jsimports.PackageOf(i.Spec)
+		if _, ok := a.anywhere[name]; !ok && name != "" {
+			a.anywhere[name] = Place{s.file.Path, i.Line}
+		}
+	}
+	if s.kind == kindShell || s.kind == kindConfig {
+		// A CI file at the top can run a tool that a package below declares.
+		for _, w := range s.words {
+			if _, ok := a.anywhere[w.text]; !ok && !plainWord(w.text) {
+				a.anywhere[w.text] = Place{s.file.Path, w.line}
+			}
+		}
+	}
+	ms, example := a.owners(s.file.Path)
+	if len(ms) == 0 {
+		return
+	}
+	r := a.results[ms[0]]
+	support := s.kind == kindTest || s.kind == kindConfig || example
+	at := func(line int) Place { return Place{s.file.Path, line} }
+	if s.kind != kindData && s.kind != kindDocs && jsimports.Handles(s.file.Path) && !jsimports.IsStyle(s.file.Path) {
+		r.Sources++
+	}
+	for _, i := range s.code.Imports {
+		for _, l := range jsimports.Loaders(i.Spec) {
+			if u := a.use(ms, l); u != nil {
+				u.other(at(i.Line), "loader")
+			}
+		}
+		name := jsimports.PackageOf(i.Spec)
+		if name == "" {
+			continue
+		}
+		found := false
+		if u := a.use(ms, name); u != nil {
+			found = true
+			switch {
+			case i.Type || i.Kind == jsimports.Reference:
+				note(&u.Types, at(i.Line))
+			case support || i.Kind == jsimports.Mock:
+				note(&u.Tests, at(i.Line))
+			default:
+				note(&u.Code, at(i.Line))
+			}
+		}
+		if u := a.use(ms, typesName(name)); u != nil {
+			found = true
+			note(&u.Types, at(i.Line))
+		}
+		if found || example || i.Kind == jsimports.Style || i.Kind == jsimports.Reference || i.Kind == jsimports.Mock || i.Kind == jsimports.Resolve || i.Type || jsimports.Builtin(i.Spec) || a.own[name] || s.kind == kindTest || s.kind == kindDocs || notShipped.MatchString(s.file.Path) {
+			continue
+		}
+		a.missing(missing, ms, name, i, at(i.Line))
+	}
+	for _, l := range s.code.Strings {
+		a.literal(ms, l.Text, at(l.Line), s.kind == kindConfig, s.file.Path)
+	}
+	for _, c := range s.code.Comments {
+		for _, w := range findWords(c.Text, nil) {
+			if u := a.use(ms, w.text); u != nil && !plainWord(w.text) {
+				note(&u.Docs, at(c.Line+w.line-1))
+			}
+		}
+	}
+	for _, u := range s.code.Unresolved {
+		switch {
+		case u.Prefix != "" && strings.ContainsAny(u.Prefix[:1], "./"):
+		case u.Prefix != "":
+			// import(`prism-theme-${x}`) can load every package that starts so.
+			for _, m := range ms {
+				for name, use := range a.results[m].Uses {
+					if strings.HasPrefix(name, u.Prefix) {
+						use.other(at(u.Line), "computed")
+					}
+				}
+			}
+		case s.kind == kindCode && !example && r.Computed == nil:
+			p := at(u.Line)
+			r.Computed = &p
+		}
+	}
+	for _, l := range s.code.Installed { // ../node_modules/x/dist/x.js in HTML
+		if u := a.use(ms, jsimports.PackageOf(l.Text)); u != nil {
+			u.other(at(l.Line), "path")
+		}
+	}
+	for _, w := range s.words {
+		p := at(w.line)
+		switch s.kind {
+		case kindDocs:
+			if u := a.use(ms, w.text); u != nil && !plainWord(w.text) {
+				note(&u.Docs, p)
+			}
+		case kindConfig, kindShell:
+			a.command(ms, w.text, p)
+			if s.kind == kindConfig || !plainWord(w.text) {
+				a.literal(ms, w.text, p, s.kind == kindConfig, s.file.Path)
+			}
+		default:
+			if u := a.use(ms, w.text); u != nil && (!plainWord(w.text) || w.quoted) {
+				note(&u.Mentions, p)
+			}
+		}
+	}
+}
+
+// literal looks at a string that may name a package, in full or by the short
+// form its tool accepts. where names the file or setting, so that "react" is
+// eslint-plugin-react only in the settings of ESLint.
+func (a *analysis) literal(ms []*inventory.Manifest, text string, p Place, config bool, where string) {
+	if len(text) > 300 {
+		return
+	}
+	if strings.ContainsAny(text, " \t\n") {
+		// A command line: "eslint --fix", "tsc -p .".
+		for i, w := range strings.Fields(text) {
+			w = strings.Trim(w, `"'`)
+			if i > 0 && !config {
+				break
+			}
+			if config {
+				a.command(ms, w, p)
+			} else if u := a.binOwner(ms, w); u != nil {
+				note(&u.Mentions, p)
+			}
+		}
+		return
+	}
+	names := []string{jsimports.PackageOf(strings.TrimPrefix(text, "module:"))}
+	if i := strings.LastIndex(text, "node_modules/"); i >= 0 {
+		names = append(names, jsimports.PackageOf(text[i+len("node_modules/"):]))
+	}
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		if u := a.use(ms, name); u != nil {
+			if config || len(names) > 1 {
+				u.other(p, "config")
+			} else {
+				note(&u.Mentions, p)
+			}
+		}
+	}
+	if !config {
+		if u := a.binOwner(ms, text); u != nil {
+			note(&u.Mentions, p)
+		}
+		return
+	}
+	text = strings.TrimPrefix(text, "plugin:")
+	where = strings.ToLower(where)
+	// "react", "react/recommended", "@scope/name/rule"
+	forms := []string{text}
+	for i := 0; i < len(text) && len(forms) < 4; i++ {
+		if text[i] == '/' {
+			forms = append(forms, text[:i])
+		}
+	}
+	for _, m := range ms {
+		for _, f := range forms {
+			for _, s := range a.index[m].shorts[f] {
+				if strings.Contains(where, s.tool) {
+					s.use.other(p, "config")
+				}
+			}
+		}
+	}
+}
+
+// command looks at a word of a command line.
+func (a *analysis) command(ms []*inventory.Manifest, w string, p Place) {
+	w = strings.TrimSuffix(strings.TrimPrefix(w, "./"), ";")
+	if opt := strings.TrimLeft(w, "-"); opt != w {
+		// "--tsx" is an option of another command, which may load tsx.
+		if u := a.use(ms, opt); u != nil {
+			note(&u.Mentions, p)
+		}
+	}
+	if i := strings.LastIndex(w, "node_modules/.bin/"); i >= 0 {
+		w = w[i+len("node_modules/.bin/"):]
+	} else if i := strings.LastIndex(w, "node_modules/"); i >= 0 {
+		w = w[i+len("node_modules/"):]
+	}
+	if u := a.binOwner(ms, w); u != nil {
+		u.other(p, "command")
+	}
+	if u := a.use(ms, jsimports.PackageOf(w)); u != nil {
+		u.other(p, "command")
+	}
+	if _, v, ok := strings.Cut(w, "="); ok && v != "" { // --require=x, --env=jsdom
+		a.command(ms, strings.Trim(v, `"'`), p)
+	} else if name, _, ok := strings.Cut(strings.TrimPrefix(w, "@"), "@"); ok && name != "" { // npx tool@1
+		if strings.HasPrefix(w, "@") {
+			name = "@" + name
+		}
+		if u := a.use(ms, name); u != nil {
+			u.other(p, "command")
+		}
+	}
+}
+
+func (a *analysis) binOwner(ms []*inventory.Manifest, cmd string) *Use {
+	if cmd == "" || strings.ContainsAny(cmd, "/\\$") {
+		return nil
+	}
+	for _, m := range ms {
+		if u := a.index[m].bins[cmd]; u != nil {
+			return u
+		}
+	}
+	return nil
+}
+
+// bins returns the commands a package brings along: what the lock file, the
+// installed copy or the registry say, or else the usual ones.
+func (a *analysis) bins(d *inventory.Dependency) []string {
+	if d.Package != nil {
+		if len(d.Package.Bin) > 0 && d.Package.Bin[0] != "" {
+			return d.Package.Bin
+		}
+		if a.opts.Bins != nil {
+			if b, ok := a.opts.Bins(d.Package); ok {
+				return b
+			}
+		}
+	}
+	if b := knownBins[d.Real]; b != nil {
+		return b
+	}
+	return []string{path.Base(d.Real)}
+}
+
+// commandsUnknown reports whether a package has commands whose names nobody
+// could tell. pnpm's lock file only says that there are some.
+func (a *analysis) commandsUnknown(d *inventory.Dependency) bool {
+	if d.Package == nil || len(d.Package.Bin) == 0 || d.Package.Bin[0] != "" || knownBins[d.Real] != nil {
+		return false
+	}
+	if a.opts.Bins != nil {
+		if _, ok := a.opts.Bins(d.Package); ok {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *analysis) missing(all map[*inventory.Manifest]map[string]*Missing, ms []*inventory.Manifest, name string, i jsimports.Import, p Place) {
+	first, _, _ := strings.Cut(name, "/")
+	if a.aliases[name] || a.aliases[first] {
+		return
+	}
+	m := ms[0]
+	if all[m] == nil {
+		all[m] = map[string]*Missing{}
+	}
+	x := all[m][name]
+	if x == nil {
+		x = &Missing{Name: name, Locked: a.lockedFor(m, name)}
+		switch {
+		case a.bases[first]:
+			x.Unsure = "a file or folder of the project has the same name, so it may be an alias"
+		case x.Locked == nil && m.Lock != nil && m.Lock.Problem == "":
+			x.Unsure = "it is not in the lock file either, so it may be an alias or a module that a tool creates"
+		}
+		all[m][name] = x
+	}
+	note(&x.Places, p)
+}
+
+func (a *analysis) lockedFor(m *inventory.Manifest, name string) *inventory.Package {
+	if p := a.locked[name]; p != nil && p.Lock == m.Lock {
+		return p
+	}
+	if m.Lock == nil {
+		return nil
+	}
+	for _, p := range m.Lock.Packages {
+		if p.Name == name {
+			return p
+		}
+	}
+	return nil
+}
+
+// manifest adds the evidence in package.json itself: scripts and the settings
+// of tools.
+func (a *analysis) manifest(r *Result) {
+	m := r.Manifest
+	ms, _ := a.owners(m.Path)
+	for _, s := range m.NPM.Scripts {
+		for _, w := range splitCommand(s.Command) {
+			a.command(ms, w, Place{m.Path, s.Line})
+		}
+	}
+	for _, e := range m.NPM.Extra {
+		a.literal(ms, e.Text, Place{m.Path, e.Line}, true, e.Under)
+		if u := a.use(ms, toolOfKey[e.Under]); u != nil {
+			u.other(Place{m.Path, e.Line}, "config")
+		}
+		if u := a.use(ms, e.Under); u != nil {
+			u.other(Place{m.Path, e.Line}, "config")
+		}
+	}
+	for _, d := range m.Deps {
+		if bundlers[d.Name] && r.Bundler == "" {
+			r.Bundler = d.Name
+		}
+	}
+	for p := m.Parent; p != nil && r.Bundler == ""; p = p.Parent {
+		for _, d := range p.Deps {
+			if bundlers[d.Name] {
+				r.Bundler = d.Name
+			}
+		}
+	}
+}
+
+var commandSplit = regexp.MustCompile(`[\s;&|()<>"'` + "`" + `]+`)
+
+func splitCommand(s string) []string {
+	var out []string
+	for _, w := range commandSplit.Split(s, -1) {
+		if w != "" {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+func (a *analysis) decide(r *Result) {
+	for name, u := range r.Uses {
+		d := u.Dep
+		set := func(v Verdict, reason string, args ...any) { u.Verdict, u.Reason, u.Args = v, reason, args }
+		switch {
+		case len(u.Code)+len(u.Types)+len(u.Tests)+len(u.Other) > 0:
+		case d.Group == inventory.Peer || slices.Contains(d.Also, inventory.Peer):
+			// The package asks its users for it; that is a use of its own.
+		case d.Source == inventory.FromProject && r.Manifest.Parent == nil && len(r.Manifest.Settings.Members) > 0:
+			// A workspace root links its members so that they get installed.
+		case d.Source == inventory.FromProject || a.own[d.Real]:
+			set(Unclear, "it is another package of this project; it may be listed so that it gets built first")
+		case len(u.Mentions) > 0:
+			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
+		case a.anywhere[name].File != "":
+			set(Unclear, "this package does not use it, but %s, another part of the project, names it", a.anywhere[name].File)
+		case autoLoaded(name):
+			set(Unclear, "packages of this kind are often loaded without being named in the code")
+		case a.commandsUnknown(d) && len(r.Manifest.NPM.Scripts) > 0:
+			set(Unclear, "it brings commands along, but their names are unknown without the registry")
+		case strings.HasPrefix(name, "@types/"):
+			set(Unclear, "TypeScript loads @types packages by itself, so PackGO can't see whether the code needs it")
+		case len(u.Docs) > 0:
+			set(ProbablyUnused, "only a comment or documentation names it (%s)", u.Docs[0].File)
+		case r.Computed != nil:
+			set(ProbablyUnused, "%s loads a module by a computed name, which PackGO can't follow", r.Computed.File)
+		default:
+			u.Verdict = Unused
+		}
+	}
+}
