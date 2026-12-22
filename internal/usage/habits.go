@@ -456,15 +456,20 @@ var ciCommand = map[string]bool{"gh": true, "git": true, "docker": true, "node":
 // eslintKinds notes which packages have an ESLint config of the new kind and
 // none of the old one.
 func (a *analysis) eslintKinds() {
-	for _, m := range a.byDir {
-		flat, old := false, false
-		for _, f := range a.t.Files {
-			if m.Dir != "" && !strings.HasPrefix(f.Path, m.Dir+"/") {
-				continue
-			}
-			flat = flat || flatConfig.MatchString(f.Path)
-			old = old || strings.HasPrefix(path.Base(f.Path), ".eslintrc")
+	flat, old := map[string]bool{}, map[string]bool{} // by folder, also those above
+	mark := func(in map[string]bool, file string) {
+		for d := folder(file); !in[d]; d = folder(d) {
+			in[d] = true
 		}
-		a.flat[m] = flat && !old
+	}
+	for _, f := range a.t.Files {
+		if base := path.Base(f.Path); strings.HasPrefix(base, ".eslintrc") {
+			mark(old, f.Path)
+		} else if flatConfig.MatchString(base) {
+			mark(flat, f.Path)
+		}
+	}
+	for _, m := range a.byDir {
+		a.flat[m] = flat[m.Dir] && !old[m.Dir]
 	}
 }

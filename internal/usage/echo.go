@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/Aycan214/packgo/internal/inventory"
 	"github.com/Aycan214/packgo/internal/jsimports"
@@ -69,46 +68,32 @@ func (a *analysis) echoes(ctx context.Context, scans []*scanned) error {
 	}
 	files := a.t.Files
 	found := make([][]hit, len(files))
-	next := make(chan int)
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			for i := range next {
-				kind := classify(files[i].Path)
-				if kind == kindSkip || kind == kindDocs || listFile.MatchString(files[i].Path) {
-					continue
-				}
-				// Large files too: they were too much for the first look.
-				data, err := a.t.Read(files[i].Path)
-				if err != nil {
-					found[i] = append(found[i], hit{at: Place{File: files[i].Path}})
-					continue
-				}
-				if isBinary(data) {
-					continue
-				}
-				text := string(data)
-				for _, name := range names {
-					if at, weak := echo(text, name, files[i].Path, kind, samples[files[i].Path]); at >= 0 {
-						found[i] = append(found[i], hit{name: name, at: Place{files[i].Path, 1 + strings.Count(text[:at], "\n")}, weak: weak, made: !weak && sampled(text, name, made[files[i].Path])})
-					}
-				}
-				for _, b := range bins {
-					if at := runs(text, b, files[i].Path, kind); at >= 0 {
-						found[i] = append(found[i], hit{name: b, at: Place{files[i].Path, 1 + strings.Count(text[:at], "\n")}, bin: true})
-					}
-				}
-			}
-		})
-	}
-	for i := range files {
-		if ctx.Err() != nil {
-			break
+	err := each(ctx, len(files), func(i int) {
+		kind := a.kindOf(files[i].Path)
+		if kind == kindSkip || kind == kindDocs || listFile.MatchString(files[i].Path) {
+			return
 		}
-		next <- i
-	}
-	close(next)
-	wg.Wait()
+		// Large files too: they were too much for the first look.
+		data, err := a.read(files[i].Path)
+		if err != nil {
+			found[i] = append(found[i], hit{at: Place{File: files[i].Path}})
+			return
+		}
+		if isBinary(data) {
+			return
+		}
+		text := string(data)
+		for _, name := range names {
+			if at, weak := echo(text, name, files[i].Path, kind, samples[files[i].Path]); at >= 0 {
+				found[i] = append(found[i], hit{name: name, at: Place{files[i].Path, 1 + strings.Count(text[:at], "\n")}, weak: weak, made: !weak && sampled(text, name, made[files[i].Path])})
+			}
+		}
+		for _, b := range bins {
+			if at := runs(text, b, files[i].Path, kind); at >= 0 {
+				found[i] = append(found[i], hit{name: b, at: Place{files[i].Path, 1 + strings.Count(text[:at], "\n")}, bin: true})
+			}
+		}
+	})
 	for _, hits := range found {
 		for _, h := range hits {
 			if h.name == "" { // nobody knows what stands in there
@@ -140,13 +125,13 @@ func (a *analysis) echoes(ctx context.Context, scans []*scanned) error {
 					}
 					continue
 				}
-				if kind := classify(h.at.File); len(ms) > 0 && !above(ms[0], u.m) && !above(u.m, ms[0]) && kind != kindShell && !h.made && (kind == kindConfig || !a.mustList(u.m, ms[0])) {
+				if kind := a.kindOf(h.at.File); len(ms) > 0 && !above(ms[0], u.m) && !above(u.m, ms[0]) && kind != kindShell && !h.made && (kind == kindConfig || !a.mustList(u.m, ms[0])) {
 					continue // code of another part gets its packages from there
 				}
 				if len(ms) > 0 && ms[0] != u.m && !a.mustList(u.m, ms[0]) && a.declaresApart(ms[0], u.m, h.name) && a.uses(ms[0], h.name) || h.name == "tsx" && path.Base(h.at.File) == "components.json" {
 					continue // it means the other one's, or a setting of shadcn
 				}
-				if kind := classify(h.at.File); (kind == kindCode || kind == kindTest) && !h.made && !strings.HasPrefix(h.at.File, u.m.Dir+"/") && a.outOfReach(u.m, h.name) {
+				if kind := a.kindOf(h.at.File); (kind == kindCode || kind == kindTest) && !h.made && !strings.HasPrefix(h.at.File, u.m.Dir+"/") && a.outOfReach(u.m, h.name) {
 					continue
 				}
 				if u.Verdict == Unclear || slices.ContainsFunc(u.Docs, func(p Place) bool { return p.File == h.at.File }) {
@@ -156,7 +141,7 @@ func (a *analysis) echoes(ctx context.Context, scans []*scanned) error {
 			}
 		}
 	}
-	return ctx.Err()
+	return err
 }
 
 // uses reports whether a part of the project has a use for the package itself.

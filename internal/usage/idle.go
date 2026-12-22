@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/Aycan214/packgo/internal/inventory"
 	"github.com/Aycan214/packgo/internal/jsimports"
@@ -40,8 +41,6 @@ var (
 	// finders load the files of such folders by themselves.
 	finders    = []string{"nuxt", "nuxt3", "@nuxt/kit", "unplugin-auto-import", "unplugin-vue-components", "vite-plugin-components", "@vuetify/loader-shared", "ember-source", "ember-cli", "@docusaurus/core", "vitepress", "vuepress", "@redwoodjs/core", "@adonisjs/core", "@strapi/strapi", "gatsby-plugin-mdx", "babel-plugin-import-glob", "require-all", "require-dir", "require-directory", "glob-import", "@wordpress/scripts", "@stencil/core", "sails", "meteor-node-stubs", "wxt", "plasmo", "@medusajs/medusa", "@medusajs/framework", "@keystone-6/core", "expo-router", "vike", "vite-plugin-ssr", "gatsby", "@raycast/api", "node-red", "n8n-workflow", "hardhat", "@tanstack/react-start", "honox"}
 	view       = regexp.MustCompile(`\.(vue|svelte)$`)
-	filePath   = regexp.MustCompile(`[\w$@.+~#-]*(?:[/\\]+[\w$@.+~#-]+)+`)
-	splitPath  = regexp.MustCompile(`[/\\]+`)
 	namable    = regexp.MustCompile(`^[\w$@.+-]+$`)
 	listsFiles = regexp.MustCompile(`^(node:)?fs(/promises)?$|^(fs-extra|glob|globby|fast-glob|tinyglobby|graceful-fs|require-context)$`)
 )
@@ -57,7 +56,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 		if a.isPart(s.file.Path) {
 			part[s.file.Path] = true
 		} else if a.isLoose(s.file.Path) {
-			if data, err := a.t.Source(s.file); err == nil && (exports.Match(data) || view.MatchString(s.file.Path)) && !bytes.HasPrefix(data, []byte("#!")) {
+			if data, err := a.source(s.file); err == nil && (exports.Match(data) || view.MatchString(s.file.Path)) && !bytes.HasPrefix(data, []byte("#!")) {
 				part[s.file.Path], loose[s.file.Path] = true, true
 			}
 		}
@@ -109,13 +108,13 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 	}
 	users := map[string][]string{}
 	used := map[string]bool{}
-	// names notes that by names a file, whose path has to fit.
-	names := func(by, name string, fits func(x spot) bool) {
+	// find looks for the files that a name can mean, whose path has to fit.
+	find := func(by, name string, fits func(x spot) bool, note func(file string)) {
 		// "/x.y.js" can mean x.y.js, x.y.js.ts and x.y.ts.
 		for name = strings.ToLower(name); ; {
 			for _, x := range byName[name] {
-				if x.file != by && fits(x) && !slices.Contains(users[x.file], by) {
-					users[x.file] = append(users[x.file], by)
+				if x.file != by && fits(x) {
+					note(x.file)
 				}
 			}
 			i := strings.LastIndexByte(name, '.')
@@ -125,9 +124,26 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			name = name[:i]
 		}
 	}
-	anyFile := func(spot) bool { return true }
-	paths := func(by string, data []byte) {
-		code, docs := jsimports.Handles(by), classify(by) == kindDocs
+	// known: some name of a file starts like this one, up to a dot.
+	known := func(name []byte) bool {
+		for {
+			if byName[string(name)] != nil {
+				return true
+			}
+			i := bytes.LastIndexByte(name, '.')
+			if i <= 0 {
+				return false
+			}
+			name = name[:i]
+		}
+	}
+	// paths returns the files that a text names.
+	paths := func(by string, data []byte) map[string]bool {
+		named := map[string]bool{}
+		names := func(by, name string, fits func(x spot) bool) {
+			find(by, name, fits, func(file string) { named[file] = true })
+		}
+		code, docs := jsimports.Handles(by), a.kindOf(by) == kindDocs
 		var mine *inventory.Manifest
 		if ms, _ := a.owners(by); len(ms) > 0 {
 			mine = ms[0]
@@ -143,12 +159,27 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 				fences = append(fences, at[0])
 			}
 		}
-		for _, at := range filePath.FindAllIndex(data, -1) {
-			raw := data[at[0]:at[1]]
+		var low []byte
+		pathsIn(data, func(from, to int) {
+			at, raw := [2]int{from, to}, data[from:to]
+			low = low[:0]
+			any, start := false, 0
+			for i, c := range raw {
+				if c >= 'A' && c <= 'Z' {
+					c += 'a' - 'A'
+				}
+				low = append(low, c)
+				if pathByte[c] == 2 {
+					any, start = any || start > 0 && known(low[start:i]), i+1
+				}
+			}
+			if !any && !known(low[start:]) {
+				return // nothing that has a name here
+			}
 			first := 1
 			if bytes.HasPrefix(raw, []byte("//")) {
 				if at[0] > 0 && data[at[0]-1] == ':' {
-					continue // an address
+					return // an address
 				}
 				first = 2 // a comment
 			}
@@ -156,11 +187,11 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			if docs {
 				before := string(data[max(0, at[0]-12):at[0]])
 				if n, _ := slices.BinarySearch(fences, at[0]); n%2 == 1 && byImport.MatchString(before) {
-					continue // a sample
+					return // a sample
 				}
 				listed = !strings.ContainsAny(before[max(0, len(before)-1):], "\"'`") && !byHandRun.MatchString(before)
 			}
-			seg := splitPath.Split(strings.ToLower(string(raw)), -1)
+			seg := steps(string(low))
 			for i := first; i < len(seg); i++ {
 				if byName[seg[i]] == nil && !strings.Contains(seg[i], ".") {
 					continue
@@ -186,7 +217,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 					names(by, seg[i], func(x spot) bool { return ok(x) && strings.Contains("/"+x.dir+"/", "/"+prev+"/") })
 				}
 			}
-		}
+		})
 		if len(loose) > 0 {
 			quotedWords(data, func(w string) {
 				if byName[strings.ToLower(w)] != nil || strings.Contains(w, ".") {
@@ -194,28 +225,32 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 				}
 			})
 		}
+		return named
 	}
-	var unread bool
-	for _, f := range a.t.Files {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
+	var unread atomic.Bool
+	found := make([]map[string]bool, len(a.t.Files))
+	err := each(ctx, len(found), func(i int) {
+		f := a.t.Files[i]
 		if ext := strings.ToLower(path.Ext(f.Path)); lockFile.MatchString(f.Path) && path.Base(f.Path) != "package.json" || strings.HasSuffix(f.Path, ".map") || ext == ".svg" || ext == ".snap" {
-			continue
+			return
 		}
-		data, err := a.t.Read(f.Path)
+		data, err := a.read(f.Path)
 		if err != nil {
-			unread = true
-			break
+			unread.Store(true)
+		} else if !isBinary(data) {
+			found[i] = paths(f.Path, data)
 		}
-		if isBinary(data) {
-			continue
+	})
+	if err != nil || unread.Load() {
+		return err // a file that can't be read may name any of them
+	}
+	for i, named := range found {
+		for file := range named {
+			users[file] = append(users[file], a.t.Files[i].Path)
 		}
-		paths(f.Path, data)
 	}
-	if unread {
-		return nil // it may name any of them
-	}
+	inFolder := byFolder(part)
+	whole := map[string]bool{} // folders all of whose files are in use
 	// import(`./icons/${name}`) and import.meta.glob("./icons/*.tsx")
 	for _, s := range files {
 		if s.kind == kindConfig && !strings.Contains(s.file.Path, ".storybook/") {
@@ -232,23 +267,30 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			} else if _, rest, ok := strings.Cut(dir, "/"); ok && strings.ContainsAny(prefix[:1], "@~#$") {
 				dir = rest
 			}
-			for f := range part {
-				if dir == "" || strings.HasPrefix(f, dir+"/") || strings.Contains(f, "/"+dir+"/") {
+			if whole[dir] {
+				return
+			}
+			whole[dir] = true
+			if dir == "" {
+				for f := range part {
 					used[f] = true
 				}
+			}
+			for _, f := range inFolder[dir] {
+				used[f] = true
 			}
 		}
 		lists := false // it reads folders
 		ms, _ := a.owners(s.file.Path)
 		for _, i := range s.code.Imports {
 			if !strings.Contains(i.Spec, "/") && a.locked[i.Spec] == nil && a.use(ms, i.Spec) == nil { // found through "baseUrl"
-				names(s.file.Path, i.Spec, anyFile)
+				find(s.file.Path, i.Spec, func(spot) bool { return true }, func(file string) { users[file] = append(users[file], s.file.Path) })
 			}
 			lists = lists || listsFiles.MatchString(i.Spec)
 		}
 		var lines []string // of a file that puts paths together
 		if lists {
-			if data, err := a.t.Source(s.file); err == nil {
+			if data, err := a.source(s.file); err == nil {
 				lines = strings.Split(string(data), "\n")
 			}
 		}

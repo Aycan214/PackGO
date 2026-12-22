@@ -2,10 +2,12 @@ package usage
 
 import (
 	"cmp"
+	"context"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/Aycan214/packgo/internal/inventory"
 	"github.com/Aycan214/packgo/internal/jsimports"
@@ -166,31 +168,59 @@ type toolFile struct {
 	jsx   bool
 }
 
+// toolsOf returns the tools whose settings a file holds. dirs remembers the
+// answers for folders. No pattern looks at more than a file and its folder at
+// once, so both can be asked apart, which spares most of the work.
+func toolsOf(file string, dirs *sync.Map) []string {
+	rows := func(p string) (out uint64) {
+		for i, c := range configOf {
+			if c.file.MatchString(p) {
+				out |= 1 << i
+			}
+		}
+		return out
+	}
+	dir := folder(file)
+	var hit uint64
+	if dir != "" {
+		if x, ok := dirs.Load(dir); ok {
+			hit = x.(uint64)
+		} else {
+			hit = rows(dir + "/")
+			dirs.Store(dir, hit)
+		}
+		file = path.Join(path.Base(dir), path.Base(file))
+	}
+	hit |= rows(file)
+	var out []string
+	for i, c := range configOf {
+		if hit&(1<<i) != 0 {
+			out = append(out, c.tool...)
+		}
+	}
+	return out
+}
+
 // toolFiles lists the files whose name alone shows that a tool is in use.
 func (a *analysis) toolFiles(files []*scanned) []toolFile {
 	blank := map[string]bool{}
 	for _, s := range files {
 		blank[s.file.Path] = s.blank && s.kind == kindConfig
 	}
-	var out []toolFile
-	for _, f := range a.t.Files {
+	all := make([]toolFile, len(a.t.Files))
+	var dirs sync.Map
+	_ = each(context.Background(), len(all), func(i int) {
+		f := a.t.Files[i]
 		if blank[f.Path] {
-			continue
+			return
 		}
-		x := toolFile{path: f.Path}
-		for _, c := range configOf {
-			if c.file.MatchString(f.Path) {
-				x.tools = append(x.tools, c.tool...)
-			}
-		}
+		x := toolFile{path: f.Path, tools: toolsOf(f.Path, &dirs)}
 		if e := path.Ext(f.Path); e == ".jsx" || e == ".tsx" {
 			x.jsx = true
 		}
-		if x.jsx || len(x.tools) > 0 {
-			out = append(out, x)
-		}
-	}
-	return out
+		all[i] = x
+	})
+	return slices.DeleteFunc(all, func(x toolFile) bool { return !x.jsx && len(x.tools) == 0 })
 }
 
 // closer reports whether a package between a file and m lists the tool too.
@@ -444,7 +474,7 @@ func (a *analysis) collectAliases(s *scanned) {
 	}
 	base := path.Base(s.file.Path)
 	if strings.HasPrefix(base, "tsconfig") || strings.HasPrefix(base, "jsconfig") {
-		data, err := a.t.Source(s.file)
+		data, err := a.source(s.file)
 		if err != nil || data == nil {
 			return
 		}

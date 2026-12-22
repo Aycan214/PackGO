@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Aycan214/packgo/internal/inventory"
 	"github.com/Aycan214/packgo/internal/jsimports"
@@ -167,7 +168,11 @@ type analysis struct {
 	// want are the words that habits look for, signs the files that have them.
 	want  []string
 	signs map[string][]string
-	kinds map[string]bool // the extensions of all files
+	// classes is what classify says about each file.
+	classes map[string]fileKind
+	texts   sync.Map // []byte by path, see read
+	kept    atomic.Int64
+	kinds   map[string]bool // the extensions of all files
 	// flat are the packages with an ESLint config of the new kind only.
 	flat map[*inventory.Manifest]bool
 	// subpaths are the parts of a package that the project imports.
@@ -354,8 +359,14 @@ func folder(file string) string {
 // scan reads the files with a few workers.
 func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
 	var list []project.File
-	for _, f := range a.t.Files {
-		if classify(f.Path) != kindSkip {
+	classes := make([]fileKind, len(a.t.Files))
+	if err := each(ctx, len(classes), func(i int) { classes[i] = classify(a.t.Files[i].Path) }); err != nil {
+		return nil, err
+	}
+	a.classes = make(map[string]fileKind, len(classes))
+	for i, f := range a.t.Files {
+		a.classes[f.Path] = classes[i]
+		if classes[i] != kindSkip {
 			list = append(list, f)
 		}
 	}
@@ -382,61 +393,47 @@ func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
 	for s := range a.brought.shorts {
 		wide[s] = true
 	}
-	var wg sync.WaitGroup
-	next := make(chan int)
-	for range 4 {
-		wg.Go(func() {
-			for i := range next {
-				f := list[i]
-				data, err := a.t.Source(f)
-				if err != nil || data == nil || isBinary(data) {
-					continue
-				}
-				s := &scanned{file: f, kind: classify(f.Path)}
-				if s.kind != kindDocs {
-					text := string(data)
-					for _, w := range a.want {
-						if strings.Contains(text, w) {
-							s.signs = append(s.signs, w)
-						}
-					}
-					for _, m := range protocOut.FindAllStringSubmatchIndex(text, -1) {
-						s.protoc = append(s.protoc, word{text: "protoc-gen-" + text[m[2]:m[3]], line: 1 + strings.Count(text[:m[0]], "\n")})
-					}
-				}
-				name := f.Path
-				if nodeScript.Match(data) && !jsimports.Handles(name) {
-					name += ".js"
-					s.kind = classify(name)
-				}
-				if jsimports.Handles(name) {
-					s.blank = len(bytes.TrimSpace(data)) > 0 && len(bytes.TrimSpace(comments.ReplaceAll(data, nil))) == 0
-					s.code = jsimports.Scan(name, data)
-					if !settings(s.file.Path, s.kind) {
-						s.code.Keys = nil // names of anything
-					}
-					s.sift(string(data), names)
-				} else {
-					look := names
-					if s.kind == kindConfig || s.kind == kindShell {
-						look = wide
-					}
-					s.words = findWords(string(data), look)
-					s.sift(string(data), names)
-				}
-				out[i] = s
-			}
-		})
-	}
-	for i := range list {
-		if ctx.Err() != nil {
-			break
+	err := each(ctx, len(list), func(i int) {
+		f := list[i]
+		data, err := a.source(f)
+		if err != nil || data == nil || isBinary(data) {
+			return
 		}
-		next <- i
-	}
-	close(next)
-	wg.Wait()
-	return slices.DeleteFunc(out, func(s *scanned) bool { return s == nil }), ctx.Err()
+		s := &scanned{file: f, kind: a.classes[f.Path]}
+		if s.kind != kindDocs {
+			text := string(data)
+			for _, w := range a.want {
+				if strings.Contains(text, w) {
+					s.signs = append(s.signs, w)
+				}
+			}
+			for _, m := range protocOut.FindAllStringSubmatchIndex(text, -1) {
+				s.protoc = append(s.protoc, word{text: "protoc-gen-" + text[m[2]:m[3]], line: 1 + strings.Count(text[:m[0]], "\n")})
+			}
+		}
+		name := f.Path
+		if nodeScript.Match(data) && !jsimports.Handles(name) {
+			name += ".js"
+			s.kind = classify(name)
+		}
+		if jsimports.Handles(name) {
+			s.blank = len(bytes.TrimSpace(data)) > 0 && len(bytes.TrimSpace(comments.ReplaceAll(data, nil))) == 0
+			s.code = jsimports.Scan(name, data)
+			if !settings(s.file.Path, s.kind) {
+				s.code.Keys = nil // names of anything
+			}
+			s.sift(string(data), names)
+		} else {
+			look := names
+			if s.kind == kindConfig || s.kind == kindShell {
+				look = wide
+			}
+			s.words = findWords(string(data), look)
+			s.sift(string(data), names)
+		}
+		out[i] = s
+	})
+	return slices.DeleteFunc(out, func(s *scanned) bool { return s == nil }), err
 }
 
 var (
