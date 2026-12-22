@@ -121,7 +121,7 @@ var drivers = []struct {
 	{[]string{"webpack-cli", "webpack-dev-server"}, []string{"webpack"}},
 	{[]string{"grunt-cli"}, []string{"grunt"}},
 	// The build stops without them unless the app has a server entry of its own.
-	{[]string{"@react-router/node", "isbot"}, []string{"@react-router/dev"}},
+	{[]string{"@react-router/node", "isbot", "react", "react-dom"}, []string{"@react-router/dev"}},
 	{[]string{"@remix-run/node", "isbot"}, []string{"@remix-run/dev"}},
 	{[]string{"@babel/plugin-proposal-private-property-in-object"}, []string{"react-scripts"}},
 	{[]string{"vue", "vue-router"}, []string{"nuxt"}},
