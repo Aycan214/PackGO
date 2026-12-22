@@ -83,9 +83,9 @@ fixed rules and half by reading the code.
 - **The 5 mistakes** were two resolvers that ESLint settings name in short, two
   packages that only generated code needs, and one that only a file on the ignore
   list of Git imports. Three of them are fixed since. The two around generated code,
-  `@protobuf-ts/plugin` and `@protobuf-ts/runtime` in one project, are still wrong, but
-  PackGO now calls them "likely" unused instead of certain. A new run gives a slightly
-  better number, which is no longer independent.
+  `@protobuf-ts/plugin` and `@protobuf-ts/runtime` in one project, are still wrong;
+  PackGO calls both "likely" unused, not certain. A new run gives a slightly better
+  number, which is no longer independent.
 - **Knip and fallow also find unused files and exports.** PackGO doesn't.
 - The tools ran without executing any code of the projects. Knip and depcheck
   normally load some settings files, so they may do better on your computer. That
