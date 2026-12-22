@@ -1,0 +1,388 @@
+// Package httpx is the only way PackGO talks to the network. It reaches a
+// fixed list of public services over HTTPS, limits how much and how fast it
+// asks, and keeps answers in a cache on disk.
+package httpx
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/Aycan214/packgo/internal/version"
+)
+
+var (
+	// ErrOffline: the answer is not in the cache and --offline is set.
+	ErrOffline = errors.New("not available offline")
+	// ErrNotFound: the service doesn't know what was asked for.
+	ErrNotFound = errors.New("not found")
+
+	errRedirect = errors.New("refused a redirect to another server")
+)
+
+// hosts are the services PackGO may talk to. Anything else, also after a
+// redirect, is refused.
+var hosts = map[string]string{
+	"api.osv.dev":               "OSV",
+	"api.deps.dev":              "deps.dev",
+	"registry.npmjs.org":        "npm registry",
+	"api.npmjs.org":             "npm downloads",
+	"proxy.golang.org":          "Go module proxy",
+	"raw.githubusercontent.com": "CISA KEV",
+	"api.first.org":             "EPSS",
+}
+
+// Stat counts what one service was asked.
+type Stat struct {
+	Name, Host       string
+	Requests, Cached int
+	Err              error
+}
+
+// Client fetches with a cache.
+type Client struct {
+	offline bool
+	dir     string // "" for no cache
+	http    *http.Client
+	slots   chan struct{}
+	now     func() time.Time
+	pause   time.Duration // before the second try
+
+	mu    sync.Mutex
+	stats map[string]*Stat
+}
+
+// Options configure a Client.
+type Options struct {
+	Offline bool
+	// Dir is the cache folder; "" picks the user's cache folder.
+	Dir string
+	// Transport replaces the network in tests.
+	Transport http.RoundTripper
+}
+
+const parallel = 24
+
+// New creates a client.
+func New(o Options) *Client {
+	dir := o.Dir
+	if dir == "" {
+		if d, err := os.UserCacheDir(); err == nil {
+			dir = filepath.Join(d, "packgo")
+		}
+	}
+	if dir != "" {
+		dir = filepath.Join(dir, "v1")
+	}
+	rt := o.Transport
+	if rt == nil {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.MaxIdleConnsPerHost, t.MaxConnsPerHost = parallel, parallel
+		t.ResponseHeaderTimeout = 30 * time.Second
+		rt = t
+	}
+	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}}
+	c.http = &http.Client{Transport: rt, Timeout: 90 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || req.URL.Host != via[0].URL.Host || len(via) > 3 {
+			return errRedirect
+		}
+		return nil
+	}}
+	c.prune()
+	return c
+}
+
+// Offline reports whether the client may only use its cache.
+func (c *Client) Offline() bool { return c.offline }
+
+// Stats returns what was asked, by service.
+func (c *Client) Stats() []Stat {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []Stat
+	for _, s := range c.stats {
+		out = append(out, *s)
+	}
+	return out
+}
+
+func (c *Client) count(host string, f func(*Stat)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.stats[host]
+	if s == nil {
+		s = &Stat{Name: hosts[host], Host: host}
+		c.stats[host] = s
+	}
+	f(s)
+}
+
+// Request is one question to a service.
+type Request struct {
+	URL  string
+	Body []byte // a POST if set
+	// Tag is part of the cache key, for an answer whose version is known
+	// beforehand.
+	Tag    string
+	Accept string
+	// TTL is how long an answer may be reused.
+	TTL time.Duration
+	// Max limits the size of the answer.
+	Max int64
+	// Reduce turns a large answer into the part that is worth keeping.
+	Reduce func([]byte) ([]byte, error)
+}
+
+type entry struct {
+	Time   time.Time `json:"time"`
+	Status int       `json:"status"`
+}
+
+// Do answers a request from the cache or the network.
+func (c *Client) Do(ctx context.Context, r Request) ([]byte, error) {
+	u, err := url.Parse(r.URL)
+	if err != nil {
+		return nil, err
+	}
+	if u.Scheme != "https" || hosts[u.Host] == "" {
+		return nil, fmt.Errorf("refused to contact %s", u.Host)
+	}
+	key := c.key(r)
+	old, status, at, cached := c.load(key)
+	if cached && (c.offline || c.now().Sub(at) < r.TTL) {
+		c.count(u.Host, func(s *Stat) { s.Cached++ })
+		if status == http.StatusNotFound {
+			return nil, ErrNotFound
+		}
+		return old, nil
+	}
+	if c.offline {
+		return nil, ErrOffline
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	c.count(u.Host, func(s *Stat) { s.Requests++ })
+	data, err := c.fetch(ctx, r)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		c.store(key, nil, http.StatusNotFound)
+		return nil, err
+	case err != nil:
+		err = fmt.Errorf("%s: %w", hosts[u.Host], err)
+		if ctx.Err() == nil {
+			c.count(u.Host, func(s *Stat) { s.Err = err })
+		}
+		return nil, err
+	}
+	if r.Reduce != nil {
+		if data, err = r.Reduce(data); err != nil {
+			return nil, fmt.Errorf("%s: unexpected answer: %w", hosts[u.Host], err)
+		}
+	}
+	c.store(key, data, http.StatusOK)
+	return data, nil
+}
+
+// GetJSON fetches and decodes.
+func (c *Client) GetJSON(ctx context.Context, r Request, out any) error {
+	data, err := c.Do(ctx, r)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, out); err != nil {
+		return fmt.Errorf("unexpected answer from %s: %w", r.URL, err)
+	}
+	return nil
+}
+
+func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
+	var last error
+	for try := range 4 {
+		data, wait, err := c.once(ctx, r)
+		if err == nil || errors.Is(err, ErrNotFound) || wait < 0 {
+			return data, err
+		}
+		last = err
+		if wait == 0 {
+			wait = c.pause << (2 * try)
+		}
+		select {
+		case <-time.After(min(wait, 20*time.Second)):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return nil, last
+}
+
+// once makes one attempt. wait is how long to wait before the next one: 0
+// for the usual pause, -1 if trying again is no use.
+func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Duration, err error) {
+	method, body := http.MethodGet, io.Reader(nil)
+	if r.Body != nil {
+		method, body = http.MethodPost, bytes.NewReader(r.Body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.URL, body)
+	if err != nil {
+		return nil, -1, err
+	}
+	req.Header.Set("User-Agent", "packgo/"+version.String())
+	if r.Accept != "" {
+		req.Header.Set("Accept", r.Accept)
+	}
+	if r.Body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // without the address, which holds package names
+		}
+		if errors.Is(err, errRedirect) {
+			return nil, -1, err
+		}
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	switch s := resp.StatusCode; {
+	case s == http.StatusOK:
+	case s == http.StatusNotFound || s == http.StatusGone:
+		return nil, -1, ErrNotFound
+	case s == http.StatusTooManyRequests || s >= 500:
+		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+		return nil, time.Duration(secs) * time.Second, fmt.Errorf("answered %s", resp.Status)
+	default:
+		return nil, -1, fmt.Errorf("answered %s", resp.Status)
+	}
+	limit := r.Max
+	if limit == 0 {
+		limit = 16 << 20
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if int64(len(data)) > limit {
+		return nil, -1, fmt.Errorf("the answer is larger than %d MB", limit>>20)
+	}
+	return data, 0, nil
+}
+
+func (c *Client) key(r Request) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%t\x00", r.URL, r.Accept, r.Tag, r.Reduce != nil)
+	h.Write(r.Body)
+	return hex.EncodeToString(h.Sum(nil)[:20])
+}
+
+func (c *Client) file(key string) string { return filepath.Join(c.dir, key[:2], key[2:]) }
+
+func (c *Client) load(key string) (data []byte, status int, at time.Time, ok bool) {
+	if c.dir == "" {
+		return nil, 0, at, false
+	}
+	raw, err := os.ReadFile(c.file(key))
+	if err != nil {
+		return nil, 0, at, false
+	}
+	head, body, found := bytes.Cut(raw, []byte("\n"))
+	var e entry
+	if !found || json.Unmarshal(head, &e) != nil {
+		return nil, 0, at, false
+	}
+	return body, e.Status, e.Time, true
+}
+
+// store writes to the cache. A cache that can't be written only costs time.
+func (c *Client) store(key string, data []byte, status int) {
+	if c.dir == "" {
+		return
+	}
+	head, _ := json.Marshal(entry{c.now(), status})
+	name := c.file(key)
+	if os.MkdirAll(filepath.Dir(name), 0o700) != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(name), "tmp-")
+	if err != nil {
+		return
+	}
+	_, err = tmp.Write(append(append(head, '\n'), data...))
+	if err2 := tmp.Close(); err != nil || err2 != nil || os.Rename(tmp.Name(), name) != nil {
+		os.Remove(tmp.Name())
+	}
+}
+
+const keep = 30 * 24 * time.Hour
+
+// prune deletes old answers, at most once a day.
+func (c *Client) prune() {
+	if c.dir == "" {
+		return
+	}
+	mark := filepath.Join(c.dir, "pruned")
+	if info, err := os.Stat(mark); err == nil && time.Since(info.ModTime()) < 24*time.Hour {
+		return
+	}
+	if os.MkdirAll(c.dir, 0o700) != nil || os.WriteFile(mark, nil, 0o600) != nil {
+		return
+	}
+	_ = filepath.WalkDir(c.dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || p == mark {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && time.Since(info.ModTime()) > keep {
+			os.Remove(p)
+		}
+		return nil
+	})
+}
+
+// Each runs f for every index with a few workers and returns the first error.
+// The client's own limit decides how many requests run at once.
+func Each(ctx context.Context, n int, f func(i int) error) error {
+	var (
+		wg    sync.WaitGroup
+		once  sync.Once
+		first error
+		next  = make(chan int)
+	)
+	for range min(parallel, n) {
+		wg.Go(func() {
+			for i := range next {
+				if err := f(i); err != nil {
+					once.Do(func() { first = err })
+				}
+			}
+		})
+	}
+	for i := range n {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	if first == nil {
+		first = ctx.Err()
+	}
+	return first
+}

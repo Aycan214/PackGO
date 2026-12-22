@@ -1,0 +1,89 @@
+package httpx
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type fake func(*http.Request) (int, string, http.Header)
+
+func (f fake) RoundTrip(r *http.Request) (*http.Response, error) {
+	code, body, h := f(r)
+	if h == nil {
+		h = http.Header{}
+	}
+	return &http.Response{StatusCode: code, Status: http.StatusText(code), Header: h, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+}
+
+func TestCache(t *testing.T) {
+	var n atomic.Int32
+	dir := t.TempDir()
+	c := New(Options{Dir: dir, Transport: fake(func(*http.Request) (int, string, http.Header) { n.Add(1); return 200, "hello", nil })})
+	req := Request{URL: "https://registry.npmjs.org/x", TTL: time.Hour, Reduce: func(b []byte) ([]byte, error) { return b[:4], nil }}
+	for range 3 {
+		if data, err := c.Do(t.Context(), req); err != nil || string(data) != "hell" {
+			t.Fatalf("%q %v", data, err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Errorf("%d requests, want 1", n.Load())
+	}
+	c.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	if c.Do(t.Context(), req); n.Load() != 2 {
+		t.Error("an old answer was used")
+	}
+	off := New(Options{Dir: dir, Offline: true, Transport: fake(func(*http.Request) (int, string, http.Header) { t.Error("asked offline"); return 500, "", nil })})
+	off.now = func() time.Time { return time.Now().Add(1000 * time.Hour) }
+	if data, err := off.Do(t.Context(), req); err != nil || string(data) != "hell" {
+		t.Errorf("offline: %q %v", data, err)
+	}
+	if _, err := off.Do(t.Context(), Request{URL: "https://registry.npmjs.org/y"}); !errors.Is(err, ErrOffline) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestRefuses(t *testing.T) {
+	c := New(Options{Dir: t.TempDir(), Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		if r.URL.Host != "api.osv.dev" {
+			t.Errorf("contacted %s", r.URL)
+		}
+		return 302, "", http.Header{"Location": {"https://evil.example/x"}}
+	})})
+	for _, u := range []string{"https://evil.example/", "http://api.osv.dev/", "https://api.osv.dev/redirect", "file:///etc/passwd"} {
+		if _, err := c.Do(t.Context(), Request{URL: u}); err == nil {
+			t.Errorf("%s was accepted", u)
+		}
+	}
+}
+
+func TestRetriesAndLimits(t *testing.T) {
+	n := 0
+	c := New(Options{Dir: t.TempDir(), Transport: fake(func(*http.Request) (int, string, http.Header) {
+		if n++; n < 3 {
+			return 503, "", nil
+		}
+		return 200, strings.Repeat("x", 100), nil
+	})})
+	c.pause = time.Millisecond
+	if _, err := c.Do(t.Context(), Request{URL: "https://api.osv.dev/a"}); err != nil || n != 3 {
+		t.Errorf("%d tries, %v", n, err)
+	}
+	if _, err := c.Do(t.Context(), Request{URL: "https://api.osv.dev/b", Max: 10}); err == nil {
+		t.Error("the size limit is not respected")
+	}
+	c = New(Options{Dir: t.TempDir(), Transport: fake(func(*http.Request) (int, string, http.Header) { n++; return 404, "", nil })})
+	n = 0
+	for range 2 {
+		if _, err := c.Do(t.Context(), Request{URL: "https://api.osv.dev/c", TTL: time.Hour}); !errors.Is(err, ErrNotFound) {
+			t.Error(err)
+		}
+	}
+	if n != 1 {
+		t.Errorf("a missing page was asked for %d times", n)
+	}
+}

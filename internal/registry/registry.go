@@ -1,0 +1,573 @@
+// Package registry asks the public package services about versions: the npm
+// registry, the Go module proxy and Google's deps.dev.
+package registry
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/mod/modfile"
+	"golang.org/x/mod/module"
+	"golang.org/x/mod/semver"
+
+	"github.com/Aycan214/packgo/internal/httpx"
+	"github.com/Aycan214/packgo/internal/inventory"
+)
+
+// How long answers are reused. Who has just published a fix or fallen for a
+// bad release should see that the same day.
+const (
+	fresh = 2 * time.Hour
+	day   = 24 * time.Hour
+)
+
+// Client asks the services.
+type Client struct{ H *httpx.Client }
+
+// NPMVersion is what the npm registry says about one version.
+type NPMVersion struct {
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Integrity   string `json:"integrity,omitempty"`
+	Shasum      string `json:"shasum,omitempty"`
+	Deprecated  string `json:"deprecated,omitempty"`
+	InstallCode string `json:"install,omitempty"` // the install script, "" if none
+	// Provenance: published by a CI job the registry verified.
+	Provenance    bool     `json:"provenance,omitempty"`
+	Bin           []string `json:"bin,omitempty"`
+	Peers         []string `json:"peers,omitempty"`
+	OptionalPeers []string `json:"optional_peers,omitempty"`
+	Node          string   `json:"node,omitempty"` // engines.node
+	License       string   `json:"license,omitempty"`
+	Repo          string   `json:"repo,omitempty"` // "github.com/owner/name"
+}
+
+type npmAnswer struct {
+	Name       string                             `json:"name"`
+	Version    string                             `json:"version"`
+	Deprecated any                                `json:"deprecated"`
+	Scripts    map[string]any                     `json:"scripts"`
+	Bin        json.RawMessage                    `json:"bin"`
+	Peers      map[string]any                     `json:"peerDependencies"`
+	PeersMeta  map[string]struct{ Optional bool } `json:"peerDependenciesMeta"`
+	Engines    json.RawMessage                    `json:"engines"`
+	License    json.RawMessage                    `json:"license"`
+	Repository json.RawMessage                    `json:"repository"`
+	Gypfile    any                                `json:"gypfile"`
+	Dist       struct {
+		Integrity    string          `json:"integrity"`
+		Shasum       string          `json:"shasum"`
+		Attestations json.RawMessage `json:"attestations"`
+	} `json:"dist"`
+	User struct {
+		Trusted json.RawMessage `json:"trustedPublisher"`
+	} `json:"_npmUser"`
+}
+
+func reduceNPM(data []byte) ([]byte, error) {
+	var a npmAnswer
+	if err := json.Unmarshal(data, &a); err != nil {
+		return nil, err
+	}
+	v := NPMVersion{Name: a.Name, Version: a.Version, Integrity: a.Dist.Integrity, Shasum: a.Dist.Shasum}
+	switch d := a.Deprecated.(type) {
+	case string:
+		v.Deprecated = strings.TrimSpace(d)
+	case bool:
+		if d {
+			v.Deprecated = "deprecated"
+		}
+	}
+	for _, s := range []string{"preinstall", "install", "postinstall"} {
+		if cmd, _ := a.Scripts[s].(string); strings.TrimSpace(cmd) != "" {
+			v.InstallCode = s + ": " + cmd
+			break
+		}
+	}
+	if g, _ := a.Gypfile.(bool); g && v.InstallCode == "" {
+		v.InstallCode = "install: node-gyp rebuild"
+	}
+	v.Provenance = len(a.User.Trusted) > 0 && string(a.User.Trusted) != "null" || len(a.Dist.Attestations) > 0 && string(a.Dist.Attestations) != "null"
+	var bins map[string]any
+	var one string
+	if json.Unmarshal(a.Bin, &bins) == nil {
+		for b := range bins {
+			v.Bin = append(v.Bin, b)
+		}
+	} else if json.Unmarshal(a.Bin, &one) == nil && one != "" {
+		v.Bin = []string{a.Name[strings.LastIndexByte(a.Name, '/')+1:]}
+	}
+	for p := range a.Peers {
+		if a.PeersMeta[p].Optional {
+			v.OptionalPeers = append(v.OptionalPeers, p)
+		} else {
+			v.Peers = append(v.Peers, p)
+		}
+	}
+	slices.Sort(v.Bin)
+	slices.Sort(v.Peers)
+	slices.Sort(v.OptionalPeers)
+	var engines map[string]any
+	if json.Unmarshal(a.Engines, &engines) == nil {
+		v.Node, _ = engines["node"].(string)
+	}
+	v.License = npmLicense(a.License)
+	var repo struct{ URL string }
+	if json.Unmarshal(a.Repository, &repo) != nil {
+		_ = json.Unmarshal(a.Repository, &repo.URL)
+	}
+	v.Repo = GitHubRepo(repo.URL)
+	return json.Marshal(v)
+}
+
+func npmLicense(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return strings.TrimSpace(s)
+	}
+	var o struct{ Type string }
+	if json.Unmarshal(raw, &o) == nil {
+		return strings.TrimSpace(o.Type)
+	}
+	return ""
+}
+
+// GitHubRepo turns a repository address into "github.com/owner/name", "" for
+// other hosts.
+func GitHubRepo(raw string) string {
+	_, rest, ok := strings.Cut(strings.Replace(raw, "github.com:", "github.com/", 1), "github.com/")
+	if !ok {
+		if rest, ok = strings.CutPrefix(raw, "github:"); !ok {
+			return ""
+		}
+	}
+	parts := strings.Split(rest, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	name, _, _ := strings.Cut(parts[1], "#")
+	name = strings.TrimSuffix(name, ".git")
+	if parts[0] == "" || name == "" {
+		return ""
+	}
+	return strings.ToLower("github.com/" + parts[0] + "/" + name)
+}
+
+// npmPath escapes a package name for a registry address.
+func npmPath(name string) string {
+	return strings.Replace(url.PathEscape(name), "%2F", "%2f", 1)
+}
+
+// NPMVersion fetches one version, or a tag such as "latest".
+func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVersion, error) {
+	if !ValidNPMName(name) || version == "" {
+		return nil, httpx.ErrNotFound
+	}
+	ttl := day
+	if version == "latest" {
+		ttl = fresh
+	}
+	var v NPMVersion
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Reduce: reduceNPM}, &v)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
+}
+
+// ValidNPMName reports whether npm could ever have a package of this name.
+func ValidNPMName(name string) bool {
+	if name == "" || len(name) > 214 || strings.ContainsAny(name, " \\?#%:<>|\"'") {
+		return false
+	}
+	scope, rest, scoped := strings.Cut(name, "/")
+	if scoped {
+		return len(scope) > 1 && scope[0] == '@' && rest != "" && !strings.Contains(rest, "/") && rest != "." && rest != ".."
+	}
+	return name[0] != '.' && name[0] != '_' && name[0] != '@'
+}
+
+// Release is a version and its date.
+type Release struct {
+	Version    string    `json:"v"`
+	Published  time.Time `json:"t"`
+	Deprecated bool      `json:"d,omitempty"`
+}
+
+func system(eco inventory.Ecosystem) string {
+	if eco == inventory.Go {
+		return "GO"
+	}
+	return "NPM"
+}
+
+// Releases lists every version deps.dev knows, oldest first.
+func (c *Client) Releases(ctx context.Context, eco inventory.Ecosystem, name string) ([]Release, error) {
+	var out []Release
+	err := c.H.GetJSON(ctx, httpx.Request{
+		URL: "https://api.deps.dev/v3alpha/systems/" + strings.ToLower(system(eco)) + "/packages/" + url.PathEscape(name), TTL: day,
+		Reduce: func(data []byte) ([]byte, error) {
+			var a struct {
+				Versions []struct {
+					VersionKey struct{ Version string } `json:"versionKey"`
+					Published  time.Time                `json:"publishedAt"`
+					Deprecated bool                     `json:"isDeprecated"`
+				} `json:"versions"`
+			}
+			if err := json.Unmarshal(data, &a); err != nil {
+				return nil, err
+			}
+			list := []Release{}
+			for _, v := range a.Versions {
+				list = append(list, Release{v.VersionKey.Version, v.Published, v.Deprecated})
+			}
+			slices.SortStableFunc(list, func(a, b Release) int { return a.Published.Compare(b.Published) })
+			return json.Marshal(list)
+		}}, &out)
+	return out, err
+}
+
+// Info is what deps.dev knows about one version.
+type Info struct {
+	Known      bool      `json:"known"`
+	Published  time.Time `json:"published"`
+	Deprecated string    `json:"deprecated,omitempty"`
+	Licenses   []string  `json:"licenses,omitempty"`
+	Repo       string    `json:"repo,omitempty"`
+}
+
+// Key names one version for Infos.
+type Key struct {
+	Eco           inventory.Ecosystem
+	Name, Version string
+}
+
+const batch = 500
+
+// Infos asks for many versions at once.
+func (c *Client) Infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
+	keys = slices.Clone(keys)
+	slices.SortFunc(keys, func(a, b Key) int {
+		return strings.Compare(string(a.Eco)+"\x00"+a.Name+"\x00"+a.Version, string(b.Eco)+"\x00"+b.Name+"\x00"+b.Version)
+	})
+	keys = slices.Compact(keys)
+	chunks := slices.Collect(slices.Chunk(keys, batch))
+	parts := make([]map[Key]Info, len(chunks))
+	err := httpx.Each(ctx, len(chunks), func(i int) error {
+		var err error
+		parts[i], err = c.infos(ctx, chunks[i])
+		return err
+	})
+	out := make(map[Key]Info, len(keys))
+	for _, p := range parts {
+		for k, v := range p {
+			out[k] = v
+		}
+	}
+	return out, err
+}
+
+type versionKey struct {
+	System  string `json:"system"`
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+func (c *Client) infos(ctx context.Context, keys []Key) (map[Key]Info, error) {
+	type request struct {
+		VersionKey versionKey `json:"versionKey"`
+	}
+	var q struct {
+		Requests []request `json:"requests"`
+	}
+	for _, k := range keys {
+		q.Requests = append(q.Requests, request{versionKey{system(k.Eco), k.Name, k.Version}})
+	}
+	body, _ := json.Marshal(q)
+	var list []Info
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.deps.dev/v3alpha/versionbatch", Body: body, TTL: day, Max: 64 << 20,
+		Reduce: func(data []byte) ([]byte, error) {
+			var a struct {
+				Responses []struct {
+					Version *struct {
+						Published  time.Time `json:"publishedAt"`
+						Deprecated bool      `json:"isDeprecated"`
+						Reason     string    `json:"deprecatedReason"`
+						Licenses   []string  `json:"licenses"`
+						Links      []struct{ Label, URL string }
+						Projects   []struct {
+							Key  struct{ ID string } `json:"projectKey"`
+							Type string              `json:"relationType"`
+						} `json:"relatedProjects"`
+					} `json:"version"`
+				} `json:"responses"`
+			}
+			if err := json.Unmarshal(data, &a); err != nil {
+				return nil, err
+			}
+			if len(a.Responses) != len(keys) {
+				return nil, fmt.Errorf("%d answers to %d questions", len(a.Responses), len(keys))
+			}
+			out := make([]Info, len(keys))
+			for i, r := range a.Responses {
+				if r.Version == nil {
+					continue
+				}
+				v := Info{Known: true, Published: r.Version.Published, Licenses: r.Version.Licenses}
+				if r.Version.Deprecated {
+					v.Deprecated = strings.TrimSpace(r.Version.Reason)
+					if v.Deprecated == "" {
+						v.Deprecated = "deprecated"
+					}
+				}
+				for _, p := range r.Version.Projects {
+					if p.Type == "SOURCE_REPO" {
+						v.Repo = p.Key.ID
+						break
+					}
+				}
+				out[i] = v
+			}
+			return json.Marshal(out)
+		}}, &list)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[Key]Info, len(keys))
+	for i, k := range keys {
+		if i < len(list) {
+			out[k] = list[i]
+		}
+	}
+	return out, nil
+}
+
+// Repo is the state of a source repository, from the OpenSSF Scorecard data
+// in deps.dev.
+type Repo struct {
+	Known bool `json:"known"`
+	// Archived: nobody can change it any more.
+	Archived bool `json:"archived,omitempty"`
+	// Quiet: no commit or answer to an issue in the last 90 days.
+	Quiet bool      `json:"quiet,omitempty"`
+	Seen  time.Time `json:"seen"`
+	Stars int       `json:"stars,omitempty"`
+}
+
+// Repos asks for many repositories at once.
+func (c *Client) Repos(ctx context.Context, ids []string) (map[string]Repo, error) {
+	ids = slices.Clone(ids)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	out := map[string]Repo{}
+	for chunk := range slices.Chunk(ids, 200) {
+		type request struct {
+			Key struct {
+				ID string `json:"id"`
+			} `json:"projectKey"`
+		}
+		var q struct {
+			Requests []request `json:"requests"`
+		}
+		for _, id := range chunk {
+			var r request
+			r.Key.ID = id
+			q.Requests = append(q.Requests, r)
+		}
+		body, _ := json.Marshal(q)
+		var list []Repo
+		err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.deps.dev/v3alpha/projectbatch", Body: body, TTL: 7 * day, Max: 64 << 20,
+			Reduce: func(data []byte) ([]byte, error) {
+				var a struct {
+					Responses []struct {
+						Project *struct {
+							Stars     int `json:"starsCount"`
+							Scorecard *struct {
+								Date   time.Time
+								Checks []struct {
+									Name, Reason string
+									Score        int
+								}
+							}
+						}
+					}
+				}
+				if err := json.Unmarshal(data, &a); err != nil {
+					return nil, err
+				}
+				if len(a.Responses) != len(chunk) {
+					return nil, fmt.Errorf("%d answers to %d questions", len(a.Responses), len(chunk))
+				}
+				list := make([]Repo, len(chunk))
+				for i, r := range a.Responses {
+					if r.Project == nil || r.Project.Scorecard == nil {
+						continue
+					}
+					for _, check := range r.Project.Scorecard.Checks {
+						if check.Name == "Maintained" && check.Score >= 0 {
+							list[i] = Repo{Known: true, Archived: strings.Contains(check.Reason, "archived"), Quiet: check.Score == 0, Seen: r.Project.Scorecard.Date, Stars: r.Project.Stars}
+						}
+					}
+				}
+				return json.Marshal(list)
+			}}, &list)
+		if err != nil {
+			return out, err
+		}
+		for i, id := range chunk {
+			if i < len(list) {
+				out[id] = list[i]
+			}
+		}
+	}
+	return out, nil
+}
+
+// Downloads returns last week's downloads of an npm package.
+func (c *Client) Downloads(ctx context.Context, name string) (int, error) {
+	var a struct{ Downloads int }
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.npmjs.org/downloads/point/last-week/" + url.PathEscape(name), TTL: 7 * day}, &a)
+	return a.Downloads, err
+}
+
+// GoModule is what the module proxy says about the newest version.
+type GoModule struct {
+	Latest     string    `json:"latest"`
+	Published  time.Time `json:"published"`
+	Deprecated string    `json:"deprecated,omitempty"`
+	Retracted  []Retract `json:"retracted,omitempty"`
+}
+
+// Retract is a range of versions the author withdrew.
+type Retract struct {
+	Low    string `json:"low"`
+	High   string `json:"high"`
+	Reason string `json:"reason,omitempty"`
+}
+
+const proxy = "https://proxy.golang.org/"
+
+// GoModule fetches the newest version of a module and what its go.mod says
+// about older ones.
+func (c *Client) GoModule(ctx context.Context, path string) (*GoModule, error) {
+	esc, err := module.EscapePath(path)
+	if err != nil {
+		return nil, httpx.ErrNotFound
+	}
+	var info struct {
+		Version string
+		Time    time.Time
+	}
+	if err := c.H.GetJSON(ctx, httpx.Request{URL: proxy + esc + "/@latest", TTL: fresh}, &info); err != nil {
+		return nil, err
+	}
+	out := &GoModule{Latest: info.Version, Published: info.Time}
+	// A newest version that was itself retracted is not what @latest names,
+	// but its go.mod is where the retraction stands.
+	newest := info.Version
+	if list, err := c.H.Do(ctx, httpx.Request{URL: proxy + esc + "/@v/list", TTL: fresh}); err == nil {
+		for v := range strings.FieldsSeq(string(list)) {
+			if semver.IsValid(v) && semver.Prerelease(v) == "" && semver.Compare(v, newest) > 0 {
+				newest = v
+			}
+		}
+	} else if !errors.Is(err, httpx.ErrNotFound) {
+		return nil, err
+	}
+	v, err := module.EscapeVersion(newest)
+	if err != nil {
+		return out, nil
+	}
+	data, err := c.H.Do(ctx, httpx.Request{URL: proxy + esc + "/@v/" + v + ".mod", TTL: 30 * day, Max: 4 << 20})
+	if errors.Is(err, httpx.ErrNotFound) {
+		return out, nil
+	} else if err != nil {
+		return nil, err
+	}
+	f, err := modfile.ParseLax("go.mod", data, nil)
+	if err != nil {
+		return out, nil
+	}
+	for _, r := range f.Retract {
+		out.Retracted = append(out.Retracted, Retract{r.Low, r.High, strings.TrimSpace(r.Rationale)})
+	}
+	if f.Module != nil {
+		out.Deprecated = strings.TrimSpace(f.Module.Deprecated)
+	}
+	return out, nil
+}
+
+// GoNextMajor finds the newest major version of a module, which has a path of
+// its own. It returns "" if there is no newer one.
+func (c *Client) GoNextMajor(ctx context.Context, path string) (newPath, version string, err error) {
+	prefix, major, ok := module.SplitPathVersion(path)
+	if !ok || strings.HasPrefix(path, "gopkg.in/") {
+		return "", "", nil
+	}
+	n := 1
+	if major != "" {
+		if _, err := fmt.Sscanf(major, "/v%d", &n); err != nil {
+			return "", "", nil
+		}
+	}
+	for n++; n < 200; n++ {
+		p := fmt.Sprintf("%s/v%d", prefix, n)
+		esc, err := module.EscapePath(p)
+		if err != nil {
+			break
+		}
+		var info struct{ Version string }
+		err = c.H.GetJSON(ctx, httpx.Request{URL: proxy + esc + "/@latest", TTL: 7 * day}, &info)
+		if errors.Is(err, httpx.ErrNotFound) {
+			break
+		} else if err != nil {
+			return "", "", err
+		}
+		if semver.Prerelease(info.Version) != "" {
+			break
+		}
+		newPath, version = p, info.Version
+	}
+	return newPath, version, nil
+}
+
+// GoPrivate returns the user's own patterns of private modules, from the
+// same settings the go command uses.
+func GoPrivate() []string {
+	env := map[string]string{}
+	if dir, err := os.UserConfigDir(); err == nil {
+		if data, err := os.ReadFile(filepath.Join(dir, "go", "env")); err == nil {
+			for line := range strings.Lines(string(data)) {
+				if k, v, ok := strings.Cut(strings.TrimSpace(line), "="); ok {
+					env[k] = v
+				}
+			}
+		}
+	}
+	var out []string
+	for _, k := range []string{"GOPRIVATE", "GONOPROXY", "GONOSUMDB"} {
+		v := os.Getenv(k)
+		if v == "" {
+			v = env[k]
+		}
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" && !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// MatchGoPrivate reports whether a module path matches one of the patterns.
+func MatchGoPrivate(patterns []string, path string) bool {
+	return module.MatchPrefixPatterns(strings.Join(patterns, ","), path)
+}
