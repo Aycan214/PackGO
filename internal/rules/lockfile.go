@@ -16,15 +16,15 @@ func (r *run) lockfiles() {
 		if m.Problem != "" {
 			continue
 		}
-		if len(m.OtherLocks) > 0 && m.Lock != nil {
+		if len(m.OtherLocks) > 0 && m.Locked() {
 			f := scanner.NewFinding(rule("lockfile.several"), scanner.Place{File: m.Path}, m.Dir)
 			f.Evidence = i18n.Tf("PackGO reads %s; there is also %s", m.Lock.Path, strings.Join(m.OtherLocks, ", "))
 			r.add(f)
 		}
-		if m.Lock == nil && m.Parent == nil {
+		if !m.Locked() && m.Parent == nil {
 			r.noLock(m)
 		}
-		if m.Lock != nil && m.Lock.Problem == "" {
+		if m.Locked() && m.Lock.Problem == "" {
 			out[m.Lock] = append(out[m.Lock], r.unsynced(m)...)
 		}
 		if m.Ecosystem == inventory.NPM {

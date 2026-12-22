@@ -240,7 +240,7 @@ var all = []scanner.Rule{
 	{
 		ID: "lockfile.missing", Category: scanner.CategoryLockfile, Severity: medium,
 		Title:       "No lock file",
-		Description: "The project declares packages but has no lock file. Every install can bring other versions, nobody can say what exactly runs in production, and PackGO can't check the packages that the declared ones bring along.",
+		Description: "The project declares packages but has no lock file. Every install can bring other versions, and nobody can say what exactly runs in production. PackGO then checks what is in node_modules, or else the versions that an install would bring today.",
 		Remediation: "Create the lock file and commit it.",
 		References:  []string{"https://docs.npmjs.com/cli/configuring-npm/package-lock-json"},
 	},

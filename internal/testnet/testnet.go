@@ -132,6 +132,17 @@ func (w *World) answer(u *url.URL, body []byte) any {
 		if v, ok := w.NPM[name][version]; ok {
 			return w.npm(name, version, v)
 		}
+		if name, _ = url.PathUnescape(p); len(w.NPM[name]) > 0 { // all versions
+			all := m{}
+			for version, v := range w.NPM[name] {
+				a := w.npm(name, version, v).(m)
+				if v.Install != "" {
+					a["hasInstallScript"] = true
+				}
+				all[version] = a
+			}
+			return m{"name": name, "dist-tags": m{"latest": w.newest(name)}, "versions": all}
+		}
 	case "api.npmjs.org":
 		_, name, _ := cutLast(p)
 		name, _ = url.PathUnescape(name)

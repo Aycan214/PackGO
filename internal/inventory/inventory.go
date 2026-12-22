@@ -96,7 +96,23 @@ type Lockfile struct {
 	// Importers maps a manifest's folder ("" is the root) to the package each
 	// declared name resolves to.
 	Importers map[string]map[string]Resolution
+	// Stand is set if the project has no lock file and something else stands
+	// in for it.
+	Stand Stand
 }
+
+// Stand is what stands in for a lock file.
+type Stand int
+
+const (
+	// Installed: what the package manager noted in node_modules.
+	Installed Stand = iota + 1
+	// WorkedOut: what an install would bring today.
+	WorkedOut
+)
+
+// Locked reports whether the project has a lock file of its own.
+func (m *Manifest) Locked() bool { return m.Lock != nil && m.Lock.Stand == 0 }
 
 // Resolution is what a declared dependency was locked to.
 type Resolution struct {

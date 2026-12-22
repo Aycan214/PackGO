@@ -23,7 +23,10 @@ func ParseLock(data []byte, file string, manifests []*inventory.Manifest) *inven
 		l.Fix = "Resolve the conflict, then run your package manager's install command so it rewrites the file."
 		return l
 	}
-	b := &builder{lock: l, byID: map[string]*inventory.Package{}}
+	b := &builder{lock: l, byID: map[string]*inventory.Package{}, manifests: manifests}
+	if file, ok := installedNotes[path.Base(file)]; ok {
+		l.Kind, l.Stand = file, inventory.Installed
+	}
 	var err error
 	switch l.Kind {
 	case "package-lock.json", "npm-shrinkwrap.json":
@@ -50,9 +53,15 @@ func ParseLock(data []byte, file string, manifests []*inventory.Manifest) *inven
 		return l
 	}
 	l.Packages = b.list
-	connect(l, manifests)
+	Connect(l, manifests)
 	return l
 }
+
+// InstalledNotes are the files in which npm and pnpm note what they put into
+// node_modules.
+var InstalledNotes = []string{"node_modules/.package-lock.json", "node_modules/.pnpm/lock.yaml"}
+
+var installedNotes = map[string]string{".package-lock.json": "package-lock.json", "lock.yaml": "pnpm-lock.yaml"}
 
 func hasConflict(data []byte) bool {
 	s := string(data)
@@ -64,6 +73,8 @@ type builder struct {
 	lock *inventory.Lockfile
 	byID map[string]*inventory.Package
 	list []*inventory.Package
+
+	manifests []*inventory.Manifest
 }
 
 // add stores a package, or returns the one already there: a lock file can
@@ -89,9 +100,9 @@ func addEdge(p *inventory.Package, e inventory.Edge) {
 	}
 }
 
-// connect ties the manifests to the locked versions and works out which
+// Connect ties the manifests to the locked versions and works out which
 // packages only development needs.
-func connect(l *inventory.Lockfile, manifests []*inventory.Manifest) {
+func Connect(l *inventory.Lockfile, manifests []*inventory.Manifest) {
 	prod, all := map[*inventory.Package]bool{}, map[*inventory.Package]bool{}
 	required := map[*inventory.Package]bool{}
 	var walk func(p *inventory.Package, seen map[*inventory.Package]bool, optional bool)
@@ -253,6 +264,24 @@ func (b *builder) packageLock3(pkgs *jsontree.Node) error {
 		edges("dependencies", false)
 		edges("optionalDependencies", true)
 		edges("peerDependencies", false)
+	}
+	if b.lock.Stand == inventory.Installed { // npm's note leaves out the project itself
+		for _, m := range b.manifests {
+			if b.lock.Importers[m.Dir] != nil {
+				continue
+			}
+			imp := map[string]inventory.Resolution{}
+			for _, d := range m.Deps {
+				if t := find(m.Dir, d.Name); t != nil {
+					r := inventory.Resolution{Range: d.Range, Package: t.pkg}
+					if t.link != "" {
+						r.Version = "link:" + t.link
+					}
+					imp[d.Name] = r
+				}
+			}
+			b.lock.Importers[m.Dir] = imp
+		}
 	}
 	return nil
 }

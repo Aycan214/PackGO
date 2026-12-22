@@ -205,7 +205,16 @@ func (r *run) found(id string, pkg *inventory.Package, key ...string) scanner.Fi
 	f.Package = &ref
 	f.Title += ": " + ref.ID()
 	f.Places = r.others(pkg)
+	if r.guessed(pkg) {
+		f.Confidence = scanner.ConfidenceLikely
+	}
 	return f
+}
+
+// guessed: without a lock file, another version may be installed than the one
+// that an install would bring today.
+func (r *run) guessed(pkg *inventory.Package) bool {
+	return pkg.Lock != nil && pkg.Lock.Stand == inventory.WorkedOut && !slices.ContainsFunc(r.Graph.Direct(pkg), func(d deps.Direct) bool { return d.Dep.Range == pkg.Version })
 }
 
 // declared starts a finding about a line of a manifest.
@@ -285,7 +294,7 @@ func Manager(m *inventory.Manifest) string {
 	if m.Ecosystem == inventory.Go {
 		return "go"
 	}
-	if m.Lock != nil {
+	if m.Lock != nil && m.Lock.Stand != inventory.WorkedOut {
 		switch m.Lock.Kind {
 		case "yarn.lock":
 			return "yarn"

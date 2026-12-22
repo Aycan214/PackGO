@@ -62,6 +62,9 @@ func (r *run) vuln(id string, pkg *inventory.Package, vs []*advisory.Vuln) {
 	slices.Sort(ids)
 	f := r.found(id, pkg, ids...)
 	fill(&f, js)
+	if r.guessed(pkg) && f.Confidence == scanner.ConfidenceConfirmed {
+		f.Confidence = scanner.ConfidenceLikely
+	}
 	f.Unfixed = !slices.ContainsFunc(vs, func(v *advisory.Vuln) bool { return v.Fixed != "" })
 	f.Places = append(f.Places, worst.answer.Places...)
 	if safe := r.Facts.Safe[facts.Query(pkg)]; safe != "" && !f.Unfixed {

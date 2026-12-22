@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -101,15 +102,7 @@ func reduceNPM(data []byte) ([]byte, error) {
 		v.InstallCode = "install: node-gyp rebuild"
 	}
 	v.Provenance = len(a.User.Trusted) > 0 && string(a.User.Trusted) != "null" || len(a.Dist.Attestations) > 0 && string(a.Dist.Attestations) != "null"
-	var bins map[string]any
-	var one string
-	if json.Unmarshal(a.Bin, &bins) == nil {
-		for b := range bins {
-			v.Bin = append(v.Bin, b)
-		}
-	} else if json.Unmarshal(a.Bin, &one) == nil && one != "" {
-		v.Bin = []string{a.Name[strings.LastIndexByte(a.Name, '/')+1:]}
-	}
+	v.Bin = binNames(a.Bin, a.Name)
 	for p, rng := range a.Peers {
 		if r, ok := rng.(string); ok {
 			if v.PeerRanges == nil {
@@ -131,7 +124,6 @@ func reduceNPM(data []byte) ([]byte, error) {
 			v.Deps[name] = r
 		}
 	}
-	slices.Sort(v.Bin)
 	slices.Sort(v.Peers)
 	slices.Sort(v.OptionalPeers)
 	var engines map[string]any
@@ -145,6 +137,19 @@ func reduceNPM(data []byte) ([]byte, error) {
 	}
 	v.Repo = GitHubRepo(repo.URL)
 	return json.Marshal(v)
+}
+
+// binNames are the commands of a package.
+func binNames(raw json.RawMessage, name string) []string {
+	var bins map[string]any
+	var one string
+	if json.Unmarshal(raw, &bins) == nil {
+		return slices.Sorted(maps.Keys(bins))
+	}
+	if json.Unmarshal(raw, &one) == nil && one != "" {
+		return []string{name[strings.LastIndexByte(name, '/')+1:]}
+	}
+	return nil
 }
 
 func npmLicense(raw json.RawMessage) string {
@@ -200,6 +205,85 @@ func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVers
 		return nil, err
 	}
 	return &v, nil
+}
+
+// NPMPackage is what a package manager reads to choose a version.
+type NPMPackage struct {
+	Tags     map[string]string     `json:"tags"`
+	Versions map[string]*NPMChoice `json:"versions"`
+}
+
+// NPMChoice is one version of an NPMPackage.
+type NPMChoice struct {
+	Deps          map[string]string `json:"d,omitempty"`
+	Optional      map[string]string `json:"o,omitempty"`
+	Peers         map[string]string `json:"p,omitempty"`
+	OptionalPeers []string          `json:"q,omitempty"`
+	Bin           []string          `json:"b,omitempty"`
+	Deprecated    string            `json:"x,omitempty"`
+	Integrity     string            `json:"i,omitempty"`
+	Scripts       bool              `json:"s,omitempty"`
+}
+
+func reducePackage(data []byte) ([]byte, error) {
+	var a struct {
+		Tags     map[string]string `json:"dist-tags"`
+		Versions map[string]struct {
+			npmAnswer
+			Optional map[string]any `json:"optionalDependencies"`
+			Scripts  any            `json:"hasInstallScript"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(data, &a); err != nil {
+		return nil, err
+	}
+	texts := func(m map[string]any) map[string]string {
+		out := map[string]string{}
+		for k, v := range m {
+			if s, ok := v.(string); ok {
+				out[k] = s
+			}
+		}
+		return out
+	}
+	p := NPMPackage{Tags: a.Tags, Versions: make(map[string]*NPMChoice, len(a.Versions))}
+	for version, v := range a.Versions {
+		c := &NPMChoice{Deps: texts(v.Deps), Optional: texts(v.Optional), Peers: texts(v.Peers), Integrity: v.Dist.Integrity, Bin: binNames(v.Bin, v.Name)}
+		for n := range c.Optional {
+			delete(c.Deps, n) // the registry lists them twice
+		}
+		for n := range c.Peers {
+			if v.PeersMeta[n].Optional {
+				c.OptionalPeers = append(c.OptionalPeers, n)
+				delete(c.Peers, n)
+			}
+		}
+		slices.Sort(c.OptionalPeers)
+		switch d := v.Deprecated.(type) {
+		case string:
+			c.Deprecated = strings.TrimSpace(d)
+		case bool:
+			if d {
+				c.Deprecated = "deprecated"
+			}
+		}
+		c.Scripts, _ = v.Scripts.(bool)
+		p.Versions[version] = c
+	}
+	return json.Marshal(p)
+}
+
+// NPMPackage fetches all versions of a package, for choosing one.
+func (c *Client) NPMPackage(ctx context.Context, name string) (*NPMPackage, error) {
+	if !ValidNPMName(name) {
+		return nil, httpx.ErrNotFound
+	}
+	var p NPMPackage
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name), TTL: fresh, Tag: "p1", Max: 96 << 20, Accept: "application/vnd.npm.install-v1+json", Reduce: reducePackage}, &p)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 // ValidNPMName reports whether npm could ever have a package of this name.

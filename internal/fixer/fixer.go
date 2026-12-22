@@ -103,7 +103,7 @@ func Build(res *audit.Result, relock func(*inventory.Manifest) string) (*Set, er
 		if texts[m.Path], err = manifest(data, nil, j.remove, j.move); err != nil {
 			return nil, fmt.Errorf("%s: %w", m.Path, err)
 		}
-		if m.Lock == nil {
+		if !m.Locked() {
 			continue
 		}
 		if m.Lock.Kind != "package-lock.json" && m.Lock.Kind != "npm-shrinkwrap.json" || m.Lock.Format == "1" {

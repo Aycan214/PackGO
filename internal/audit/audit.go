@@ -127,6 +127,18 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	res.Tree = tree
+	h := opts.Client
+	if h == nil {
+		h = httpx.New(httpx.Options{Offline: opts.Offline})
+	}
+	unlocked := slices.ContainsFunc(p.Manifests, func(m *inventory.Manifest) bool { return m.Ecosystem == inventory.NPM && m.Lock == nil })
+	if unlocked {
+		say(i18n.T("Working out the versions, since there is no lock file"))
+	}
+	stuck := facts.WorkOut(ctx, h, p, opts.Private)
+	if ctx.Err() != nil {
+		return finish()
+	}
 	in := &rules.Input{Project: p, Graph: deps.New(p), OwnLicense: ownLicense(p, tree),
 		Reach: map[*inventory.Manifest]*reach.Graph{}, GoVersions: map[*inventory.Manifest]rules.GoVersion{},
 		Options: rules.Options{Cooldown: cmp.Or(opts.Cooldown, DefaultCooldown), Now: opts.Now, Keep: opts.Keep, LicenseAllow: opts.Allow, LicenseDeny: opts.Deny, Production: opts.Production}}
@@ -136,10 +148,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return finish()
 	}
 
-	h := opts.Client
-	if h == nil {
-		h = httpx.New(httpx.Options{Offline: opts.Offline})
-	}
 	say(i18n.Tf("Looking up %d packages", rep.Coverage.Packages))
 	if in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline}); err != nil {
 		return finish()
@@ -180,7 +188,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	rep.Finish()
 	rep.Plan = plan.Build(ctx, in, rep.Findings)
 	rep.Packages = list(in, rep.Findings)
-	rep.Checks = checks(in, cats, on)
+	rep.Checks = checks(in, cats, on, stuck)
 	for _, x := range unused {
 		// An entry for a rule that didn't run or couldn't is not useless.
 		ran := func(r scanner.Rule) bool {
@@ -194,6 +202,18 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 	coverPrivate(rep, in)
+	stands := map[inventory.Stand][]string{}
+	for _, m := range p.Manifests {
+		if m.Lock != nil && m.Lock.Stand != 0 && m.Parent == nil {
+			stands[m.Lock.Stand] = append(stands[m.Lock.Stand], m.Path)
+		}
+	}
+	if list := stands[inventory.WorkedOut]; len(list) > 0 {
+		rep.Notes = append(rep.Notes, i18n.Tf("%s has no lock file, so PackGO checked the versions that an install would bring today; an older installation can have others", some(list)))
+	}
+	if list := stands[inventory.Installed]; len(list) > 0 {
+		rep.Notes = append(rep.Notes, i18n.Tf("%s has no lock file, so PackGO checked what is in node_modules now", some(list)))
+	}
 	for _, s := range h.Stats() {
 		src := scanner.Source{Name: s.Name, URL: "https://" + s.Host, Requests: s.Requests, Cached: s.Cached}
 		if s.Err != nil {
@@ -434,7 +454,7 @@ func ownLicense(p *inventory.Project, tree *project.Tree) string {
 
 // checks says for every category whether it could run. A category that could
 // not see everything makes the verdict incomplete.
-func checks(in *rules.Input, cats []scanner.Category, on map[string]bool) []scanner.CheckResult {
+func checks(in *rules.Input, cats []scanner.Category, on map[string]bool, stuck error) []scanner.CheckResult {
 	needs := map[scanner.Category][]facts.Purpose{
 		scanner.CategoryMalware: {facts.Vulns, facts.Versions},
 		scanner.CategoryVuln:    {facts.Vulns},
@@ -445,14 +465,21 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool) []scan
 	if on["vuln.exploited"] {
 		needs[scanner.CategoryVuln] = append(needs[scanner.CategoryVuln], facts.Attacks)
 	}
-	declared, locked, broken := 0, 0, 0
+	declared, broken := 0, 0
+	var unknown []string // manifests without a lock file
 	for _, m := range in.Project.Manifests {
+		mine := 0
 		for _, d := range m.Deps {
 			if d.Source == inventory.FromRegistry && d.Group != inventory.Peer {
 				declared++
-				if d.Package != nil {
-					locked++
+				if in.Facts.PrivateNames[d.Real] == "" && !in.Facts.Unknown[d.Real] {
+					mine++
 				}
+			}
+		}
+		if m.Ecosystem == inventory.NPM && m.Problem == "" && mine > 0 {
+			if m.Lock == nil {
+				unknown = append(unknown, m.Path)
 			}
 		}
 		if m.Problem != "" || m.Lock != nil && m.Lock.Problem != "" {
@@ -482,14 +509,25 @@ func checks(in *rules.Input, cats []scanner.Category, on map[string]bool) []scan
 			r.Note = i18n.T("a public service did not answer; try again in a few minutes")
 		case declared == 0 && broken == 0:
 			r.Status, r.Note = scanner.StatusNotApplicable, i18n.T("the project declares no packages")
-		case len(needs[c]) > 0 && locked == 0:
-			r.Status, r.Note = scanner.StatusSkipped, i18n.T("without a lock file nobody knows which versions are installed; create one and run it again")
+		case len(needs[c]) > 0 && len(unknown) > 0 && stuck != nil && !errors.Is(stuck, httpx.ErrOffline):
+			r.Status, r.Error = scanner.StatusError, scanner.Clean(stuck.Error())
+			r.Note = i18n.Tf("without a lock file nobody knows which versions %s installs, and PackGO could not work them out; create one and run it again", some(unknown))
+		case len(needs[c]) > 0 && len(unknown) > 0:
+			r.Status, r.Note = scanner.StatusSkipped, i18n.Tf("without a lock file nobody knows which versions %s installs; create one and run it again", some(unknown))
 		case c == scanner.CategoryVuln && len(missing) > 0:
 			r.Note = i18n.Tf("the source code of %d Go module(s) is not on this computer, so PackGO can't tell for them whether the vulnerable code is used; go mod download fetches it", len(missing))
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// some names the first of a list.
+func some(list []string) string {
+	if len(list) > 1 {
+		return i18n.Tf("%s and %d more", scanner.Clean(list[0]), len(list)-1)
+	}
+	return scanner.Clean(list[0])
 }
 
 // list describes the declared packages, for the package table.

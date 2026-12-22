@@ -143,6 +143,12 @@ func TestRules(t *testing.T) {
 		{name: "only in tests", world: &testnet.World{NPM: one(testnet.Version{})}, pkg: uses, lock: []string{"left@1.0.0"}, files: map[string]string{"src/index.js": "", "test/a.test.js": "import 'left'"}, want: []string{"hygiene.only-in-tests low likely | left"}},
 
 		// lock files
+		{name: "no lock file, a hole in what it would install", world: &testnet.World{NPM: npm{"left": {"1.0.0": {Deps: map[string]string{"right": "~2.0.0"}}, "2.0.0": {}}, "right": {"2.0.0": {}, "2.0.3": {}, "2.1.0": {}}},
+			Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "right", Severity: "HIGH", Fixed: "2.0.9"}}}, pkg: uses, files: use("left"), want: []string{"vuln.known high likely | right@2.0.3", "lockfile.missing"}},
+		{name: "no lock file, an exact version", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}, "1.1.0": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Fixed: "1.1.0"}}},
+			pkg: `{"name": "app", "private": true, "dependencies": {"left": "1.0.0"}}`, files: use("left"), want: []string{"vuln.known high confirmed | left@1.0.0"}},
+		{name: "no lock file, but an installation", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}, "1.1.0": {}}}, Vulns: []testnet.Vuln{{ID: "GHSA-1", Package: "left", Severity: "HIGH", Fixed: "1.1.0"}}}, pkg: uses,
+			files: more(use("left"), "node_modules/.package-lock.json", `{"lockfileVersion": 3, "packages": {"node_modules/left": {"version": "1.0.0"}}}`), want: []string{"vuln.known high confirmed | left@1.0.0", "lockfile.missing"}},
 		{name: "no lock file", world: &testnet.World{NPM: one(testnet.Version{})}, pkg: `{"name": "app", "private": true, "dependencies": {"left": "^1.0.0"}}`, files: use("left"), want: []string{"lockfile.missing medium confirmed"}},
 		{name: "out of sync", world: &testnet.World{NPM: npm{"left": {"1.0.0": {}, "2.0.0": {}}}}, pkg: `{"name": "app", "dependencies": {"left": "^2.0.0"}}`, lock: []string{"left@1.0.0"}, files: use("left"), want: []string{"lockfile.out-of-sync medium confirmed"}},
 		{name: "other content", world: &testnet.World{NPM: one(testnet.Version{})}, pkg: uses, lock: []string{"left@1.0.0"}, files: use("left"),

@@ -142,7 +142,7 @@
     },
     "lockfile.missing": {
       "title": "Kilit dosyası yok",
-      "description": "Proje paket istiyor ama kilit dosyası yok. Her kurulum başka sürümler getirebilir, canlıda tam olarak neyin çalıştığını kimse söyleyemez ve PackGO, yazılı paketlerin beraberinde getirdiklerini kontrol edemez.",
+      "description": "Proje paket istiyor ama kilit dosyası yok. Her kurulum başka sürümler getirebilir ve canlıda tam olarak neyin çalıştığını kimse söyleyemez. PackGO bu durumda node_modules içindekileri, o da yoksa bugünkü bir kurulumun getireceği sürümleri kontrol eder.",
       "remediation": "Kilit dosyasını oluşturup depoya ekleyin."
     },
     "lockfile.out-of-sync": {

@@ -178,10 +178,13 @@ func loadNPM(p *inventory.Project, t *Tree, all []*inventory.Manifest) {
 				}
 			}
 		}
-		if kind == "" {
-			continue
-		}
 		file := strings.TrimPrefix(root+"/"+kind, "/")
+		if kind == "" {
+			file = installed(t, root)
+			if file == "" {
+				continue
+			}
+		}
 		// The lock file names folders relative to itself.
 		type moved struct {
 			m   *inventory.Manifest
@@ -199,10 +202,27 @@ func loadNPM(p *inventory.Project, t *Tree, all []*inventory.Manifest) {
 			l = npm.ParseLock(data, file, members)
 		}
 		for _, r := range restore {
-			r.m.Dir, r.m.Lock = r.dir, l
+			r.m.Dir = r.dir
+		}
+		if kind == "" && (l.Problem != "" || len(l.Packages) == 0) {
+			continue
+		}
+		for _, r := range restore {
+			r.m.Lock = l
 		}
 		p.Locks = append(p.Locks, l)
 	}
+}
+
+// installed finds the package manager's own note of what is in node_modules.
+func installed(t *Tree, root string) string {
+	for _, name := range npm.InstalledNotes {
+		file := strings.TrimPrefix(root+"/"+name, "/")
+		if info, err := os.Lstat(filepath.Join(t.Root, filepath.FromSlash(file))); err == nil && info.Mode().IsRegular() {
+			return file
+		}
+	}
+	return ""
 }
 
 // chooseLock picks the lock file the project's package manager uses.

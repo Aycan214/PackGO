@@ -121,6 +121,9 @@ func StepTitle(s scanner.Step) string {
 	case "replace":
 		return i18n.Tf("Replace %s", s.Package)
 	case "relock":
+		if strings.HasSuffix(s.Package, "package.json") {
+			return i18n.T("Create the lock file")
+		}
 		return i18n.Tf("Write %s again", s.Package)
 	case "wait":
 		return i18n.Tf("Watch %s", s.Package)
