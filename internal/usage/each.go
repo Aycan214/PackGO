@@ -2,10 +2,13 @@ package usage
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"path"
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/Aycan214/packgo/internal/project"
 )
@@ -35,27 +38,61 @@ func each(ctx context.Context, n int, f func(i int)) error {
 // maxKept limits how much of the project's text stays in memory.
 const maxKept = 128 << 20
 
-// read returns the content of a file, which several passes want. Nobody may
-// change it.
-func (a *analysis) read(file string) ([]byte, error) {
-	if data, ok := a.texts.Load(file); ok {
-		return data.([]byte), nil
-	}
-	data, err := a.t.Read(file)
-	if err == nil && a.kept.Add(int64(len(data))) <= maxKept {
-		a.texts.Store(file, data)
-	}
-	return data, err
+// Texts holds the files of a project that several passes want.
+type Texts struct {
+	t     *project.Tree
+	files sync.Map // *text by path
+	kept  atomic.Int64
 }
 
-// source is read for the source files that Tree.Source gives.
-func (a *analysis) source(f project.File) ([]byte, error) {
-	if data, ok := a.texts.Load(f.Path); ok && f.Size <= project.MaxFile {
-		return data.([]byte), nil
+type text struct {
+	once sync.Once
+	data []byte
+	err  error
+	gone bool // too much to keep
+}
+
+func NewTexts(t *project.Tree) *Texts { return &Texts{t: t} }
+
+// ReadAhead reads the files that AnalyzeNPM will want, so that it doesn't
+// have to wait for the disk after it has waited for the network.
+func (x *Texts) ReadAhead(ctx context.Context) {
+	_ = each(ctx, len(x.t.Files), func(i int) {
+		if f := x.t.Files[i]; f.Size <= project.MaxFile && classify(f.Path) != kindSkip {
+			_, _ = x.read(f.Path)
+		}
+	})
+}
+
+// read returns the content of a file. Nobody may change it.
+func (x *Texts) read(file string) ([]byte, error) {
+	v, _ := x.files.LoadOrStore(file, &text{})
+	e := v.(*text)
+	var data []byte
+	e.once.Do(func() {
+		data, e.err = x.t.Read(file)
+		if e.gone = x.kept.Add(int64(len(data))) > maxKept; !e.gone {
+			e.data = data
+		}
+	})
+	switch {
+	case !e.gone:
+		return e.data, e.err
+	case data != nil:
+		return data, e.err
 	}
-	data, err := a.t.Source(f)
-	if err == nil && data != nil && a.kept.Add(int64(len(data))) <= maxKept {
-		a.texts.Store(f.Path, data)
+	return x.t.Read(file)
+}
+
+// source is read for source files: nil if one is too large or gone, as in
+// Tree.Source.
+func (x *Texts) source(f project.File) ([]byte, error) {
+	if f.Size > project.MaxFile {
+		return nil, nil
+	}
+	data, err := x.read(f.Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
 	return data, err
 }

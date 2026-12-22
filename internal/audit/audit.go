@@ -131,6 +131,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if h == nil {
 		h = httpx.New(httpx.Options{Offline: opts.Offline})
 	}
+	// The source code is read while the answers come in.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	texts := usage.NewTexts(tree)
+	if slices.ContainsFunc(p.Manifests, func(m *inventory.Manifest) bool { return m.Ecosystem == inventory.NPM }) {
+		wg.Go(func() { texts.ReadAhead(ctx) })
+	}
 	unlocked := slices.ContainsFunc(p.Manifests, func(m *inventory.Manifest) bool { return m.Ecosystem == inventory.NPM && m.Lock == nil })
 	if unlocked {
 		say(i18n.T("Working out the versions, since there is no lock file"))
@@ -149,9 +156,8 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	say(i18n.Tf("Looking up %d packages", rep.Coverage.Packages))
-	// The source code is read while the answers come in. For npm that has to
-	// wait for what the registry knows about commands and peers.
-	var wg sync.WaitGroup
+	// What the source code of npm packages means depends on what the registry
+	// knows about commands and peers.
 	var err1, err2 error
 	wg.Go(func() { in.Go, err2 = usage.AnalyzeGo(ctx, p, tree) })
 	releases := map[*inventory.Manifest]goRelease{}
@@ -166,7 +172,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	ready := func(f *facts.Facts) {
 		enrich(p, f)
-		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f)})
+		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f), Texts: texts})
 	}
 	in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline, Wants: func(rule string) bool { return on[rule] }, GoVersions: goes, Ready: ready})
 	say(i18n.T("Reading the source code"))
@@ -610,6 +616,7 @@ func list(in *rules.Input, findings []scanner.Finding) []scanner.Package {
 			}
 		}
 	}
+	alone := in.Graph.Alone(in.Project)
 	var out []scanner.Package
 	for _, m := range in.Project.Manifests {
 		for _, d := range m.Deps {
@@ -627,7 +634,7 @@ func list(in *rules.Input, findings []scanner.Finding) []scanner.Package {
 				if at := in.Facts.Infos[facts.Key(d.Package)].Published; !at.IsZero() {
 					x.Published = at.Format("2006-01-02")
 				}
-				x.Brings = len(in.Graph.Brings(in.Project, map[*inventory.Dependency]bool{d: true}))
+				x.Brings = alone[d]
 				if x.Brings > 0 {
 					x.Brings-- // without itself
 				}

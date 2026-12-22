@@ -14,8 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 
 	"github.com/Aycan214/packgo/internal/inventory"
 	"github.com/Aycan214/packgo/internal/jsimports"
@@ -128,6 +126,8 @@ type Options struct {
 	Bins func(*inventory.Package) (names []string, ok bool)
 	// Facts returns more about a package version; ok is false if unknown.
 	Facts func(*inventory.Package) (k Known, ok bool)
+	// Texts can have read the files already, nil makes new ones.
+	Texts *Texts
 }
 
 // Known is what the registry says about a version.
@@ -137,6 +137,7 @@ type Known struct {
 }
 
 type analysis struct {
+	*Texts
 	p       *inventory.Project
 	t       *project.Tree
 	opts    Options
@@ -170,8 +171,6 @@ type analysis struct {
 	signs map[string][]string
 	// classes is what classify says about each file.
 	classes map[string]fileKind
-	texts   sync.Map // []byte by path, see read
-	kept    atomic.Int64
 	kinds   map[string]bool // the extensions of all files
 	// flat are the packages with an ESLint config of the new kind only.
 	flat map[*inventory.Manifest]bool
@@ -206,7 +205,11 @@ type scanned struct {
 
 // AnalyzeNPM works out the usage of every package.json.
 func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts Options) (map[*inventory.Manifest]*Result, error) {
-	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, links: map[*inventory.Manifest]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}, signs: map[string][]string{}, kinds: map[string]bool{}, flat: map[*inventory.Manifest]bool{}, subpaths: map[string]string{}, outward: map[*inventory.Manifest]map[string][]*inventory.Manifest{}}
+	texts := opts.Texts
+	if texts == nil {
+		texts = NewTexts(t)
+	}
+	a := &analysis{Texts: texts, p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, links: map[*inventory.Manifest]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}, signs: map[string][]string{}, kinds: map[string]bool{}, flat: map[*inventory.Manifest]bool{}, subpaths: map[string]string{}, outward: map[*inventory.Manifest]map[string][]*inventory.Manifest{}}
 	for _, m := range p.Manifests {
 		if m.Ecosystem != inventory.NPM || m.Problem != "" {
 			continue
