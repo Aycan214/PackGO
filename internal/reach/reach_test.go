@@ -155,3 +155,20 @@ func TestCircleOfPlatforms(t *testing.T) {
 		t.Errorf("%d packages, want 3", n)
 	}
 }
+
+func TestFind(t *testing.T) {
+	for _, c := range []struct {
+		src, local string
+		want       int
+	}{
+		{"x := weak.Bad()", "weak", 5}, {"weak.\n\tBad()", "weak", 0}, {"tweak.Bad()", "weak", -1}, {"weak.Badly()", "weak", -1}, {"Bad()", "weak", -1},
+		{"weak.Fine(); weak.Bad()", "weak", 13}, {"Bad()", ".", 0}, {"x.Bad()", ".", 2}, {"NotBad()", ".", -1}, {"weak Bad", "weak", -1},
+	} {
+		if got := find([]byte(c.src), c.local, "Bad"); got != c.want {
+			t.Errorf("%q as %s: %d, want %d", c.src, c.local, got, c.want)
+		}
+	}
+	if at, name := method([]byte("a.Fine(); b.\n Explode()"), []string{"Gone", "Explode"}); at != 14 || name != "Explode" {
+		t.Errorf("method: %d %s", at, name)
+	}
+}

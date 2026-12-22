@@ -6,7 +6,7 @@ The first version.
 
 - Reads npm, Yarn (1 and Berry), pnpm, Bun and Go projects, with workspaces and
   several lock files.
-- 36 rules in seven groups: malicious packages, known vulnerabilities, supply
+- 37 rules in seven groups: malicious packages, known vulnerabilities, supply
   chain, upkeep, unused and misplaced packages, lock files, licenses.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For

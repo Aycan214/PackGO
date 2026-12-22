@@ -9,6 +9,7 @@
 package reach
 
 import (
+	"bytes"
 	"context"
 	"go/build"
 	"go/parser"
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/module"
@@ -79,6 +81,7 @@ type Graph struct {
 	missing map[string]bool // modules without source code
 	wanted  map[string]bool // those that kept Ask from an answer
 	needs   map[module.Version]*needs
+	sources map[string][]byte // the project's own files
 	// Fetched are go.mod files that the module cache doesn't have.
 	Fetched map[module.Version][]byte
 }
@@ -153,7 +156,7 @@ var Root = sync.OnceValue(func() string {
 
 // Build collects the packages of one module's build.
 func Build(ctx context.Context, root string, m *inventory.Manifest, u *usage.GoResult) (*Graph, error) {
-	g := &Graph{root: root, m: m, usage: u, goroot: Root(), missing: map[string]bool{}, wanted: map[string]bool{}, needs: map[module.Version]*needs{}, Fetched: map[module.Version][]byte{}}
+	g := &Graph{root: root, m: m, usage: u, goroot: Root(), missing: map[string]bool{}, wanted: map[string]bool{}, needs: map[module.Version]*needs{}, sources: map[string][]byte{}, Fetched: map[module.Version][]byte{}}
 	cache := CacheDir()
 	base := filepath.Join(root, filepath.FromSlash(m.Dir))
 	for _, d := range m.Deps {
@@ -468,14 +471,14 @@ func (g *Graph) ask(modulePath string, i advisory.GoImport) Answer {
 	}
 	// Somewhere in the build: functions where the package is imported,
 	// methods anywhere, because an interface hides where a value came from.
-	methods := g.methods(i)
+	names := methods(i)
 	for _, spec := range slices.Sorted(maps.Keys(set)) {
 		p := set[spec]
 		if spec == i.Path {
 			continue
 		}
 		imports := slices.Contains(p.imports, i.Path)
-		if !imports && methods == nil {
+		if !imports && names == nil {
 			continue
 		}
 		for _, file := range p.files {
@@ -483,10 +486,8 @@ func (g *Graph) ask(modulePath string, i advisory.GoImport) Answer {
 			if err != nil {
 				return Answer{Level: Unknown}
 			}
-			if methods != nil {
-				if m := methods.FindSubmatch(src); m != nil {
-					return Answer{Level: Referenced, TestsOnly: tests, Symbol: string(m[1]), Via: spec}
-				}
+			if at, name := method(src, names); at >= 0 {
+				return Answer{Level: Referenced, TestsOnly: tests, Symbol: name, Via: spec}
 			}
 			if imports {
 				if sym := g.function(file, src, i); sym != "" {
@@ -514,18 +515,61 @@ func (g *Graph) importer(set map[string]*pkg, spec string) string {
 	return ""
 }
 
-// methods matches ".Name" for every vulnerable method.
-func (g *Graph) methods(i advisory.GoImport) *regexp.Regexp {
+// methods lists the names of the vulnerable methods.
+func methods(i advisory.GoImport) []string {
 	var names []string
 	for _, s := range i.Symbols {
 		if _, m, ok := strings.Cut(s, "."); ok && token.IsExported(m) {
-			names = append(names, regexp.QuoteMeta(m))
+			names = append(names, m)
 		}
 	}
-	if len(names) == 0 {
-		return nil
+	return names
+}
+
+// method finds the first ".Name" for one of the names, -1 if there is none.
+func method(src []byte, names []string) (at int, name string) {
+	at = -1
+	for _, n := range names {
+		words(src, n, func(i int) bool {
+			if before(src, i) != '.' {
+				return true
+			}
+			if at < 0 || i < at {
+				at, name = i, n
+			}
+			return false
+		})
 	}
-	return regexp.MustCompile(`\.\s*(` + strings.Join(names, "|") + `)\b`)
+	return at, name
+}
+
+// words calls f for every place where name stands as a whole word, until f
+// returns false.
+func words(src []byte, name string, f func(at int) bool) {
+	for from := 0; ; {
+		i := bytes.Index(src[from:], []byte(name))
+		if i < 0 {
+			return
+		}
+		i += from
+		from = i + len(name)
+		if (i == 0 || !wordByte(src[i-1])) && (from == len(src) || !wordByte(src[from])) && !f(i) {
+			return
+		}
+	}
+}
+
+func wordByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= utf8.RuneSelf
+}
+
+// before returns the last byte before at that is no white space, 0 at the
+// start of the file.
+func before(src []byte, at int) byte {
+	if t := bytes.TrimRight(src[:at], " \t\r\n"); len(t) > 0 {
+		return t[len(t)-1]
+	}
+	return 0
 }
 
 // function returns the vulnerable function that a file names, "" if none.
@@ -547,14 +591,21 @@ func (g *Graph) function(file string, src []byte, i advisory.GoImport) string {
 
 // find looks for local.symbol in source code. A dot import has no prefix.
 func find(src []byte, local, symbol string) int {
-	expr := `\b` + regexp.QuoteMeta(symbol) + `\b`
-	if local != "." {
-		expr = `\b` + regexp.QuoteMeta(local) + `\s*\.\s*` + regexp.QuoteMeta(symbol) + `\b`
-	}
-	if loc := regexp.MustCompile(expr).FindIndex(src); loc != nil {
-		return loc[0]
-	}
-	return -1
+	at := -1
+	words(src, symbol, func(i int) bool {
+		if local != "." {
+			const space = " \t\r\n"
+			t, dot := bytes.CutSuffix(bytes.TrimRight(src[:i], space), []byte("."))
+			t, name := bytes.CutSuffix(bytes.TrimRight(t, space), []byte(local))
+			if !dot || !name || len(t) > 0 && wordByte(t[len(t)-1]) {
+				return true
+			}
+			i = len(t)
+		}
+		at = i
+		return false
+	})
+	return at
 }
 
 var majorSuffix = regexp.MustCompile(`^v[0-9]+$`)
@@ -597,21 +648,25 @@ func (g *Graph) packageName(spec string) string {
 // own looks for direct uses in the project's own files.
 func (g *Graph) own(i advisory.GoImport, tests bool) Answer {
 	out := Answer{Level: NotNamed}
+	names := methods(i)
 	seen := map[string]bool{}
 	for _, p := range g.usage.Imports[i.Path] {
 		if seen[p.File] || !tests && strings.HasSuffix(p.File, "_test.go") {
 			continue
 		}
 		seen[p.File] = true
-		src, err := os.ReadFile(filepath.Join(g.root, filepath.FromSlash(p.File)))
-		if err != nil {
-			continue
+		src := g.sources[p.File]
+		if src == nil {
+			var err error
+			if src, err = os.ReadFile(filepath.Join(g.root, filepath.FromSlash(p.File))); err != nil {
+				continue
+			}
+			g.sources[p.File] = src // asked again for every vulnerability
 		}
 		local, ok := g.localName(p.File, src, i.Path)
 		if !ok {
 			continue
 		}
-		methods := g.methods(i)
 		for _, s := range i.Symbols {
 			at := -1
 			if _, _, isMethod := strings.Cut(s, "."); !isMethod {
@@ -627,13 +682,13 @@ func (g *Graph) own(i advisory.GoImport, tests bool) Answer {
 		}
 		// A method called in a file that imports the package is very likely
 		// the vulnerable one.
-		if methods != nil && (len(out.Places) == 0 || out.Places[len(out.Places)-1].File != p.File) {
-			if loc := methods.FindSubmatchIndex(src); loc != nil {
+		if len(out.Places) == 0 || out.Places[len(out.Places)-1].File != p.File {
+			if at, name := method(src, names); at >= 0 {
 				out.Level = Called
 				if out.Symbol == "" {
-					out.Symbol = string(src[loc[2]:loc[3]])
+					out.Symbol = name
 				}
-				out.Places = append(out.Places, scanner.Place{File: p.File, Line: lineAt(src, loc[2])})
+				out.Places = append(out.Places, scanner.Place{File: p.File, Line: lineAt(src, at)})
 			}
 		}
 	}
