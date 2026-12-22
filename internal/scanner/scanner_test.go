@@ -89,12 +89,13 @@ func TestBaselineAndSuppressions(t *testing.T) {
 	now := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	r := report(a, finding(SeverityHigh, CategoryVuln, ConfidenceConfirmed, "@s/b"), finding(SeverityLow, CategoryUpkeep, ConfidenceConfirmed, "c"))
 	r.Finish()
-	expired := r.ApplySuppressions([]Suppression{
+	expired, unused := r.ApplySuppressions([]Suppression{
 		{Rule: "vuln.*", URL: "@s/*"},
 		{Rule: "vuln.x", URL: "a@1.0.0"},
 		{Rule: "upkeep.x", Until: now.Add(-time.Hour)},
+		{Rule: "vuln.x", URL: "gone"},
 	}, now)
-	if len(expired) != 1 || len(r.Findings) != 1 || r.Findings[0].RuleID != "upkeep.x" || len(r.Accepted) != 2 {
+	if len(expired) != 1 || len(unused) != 1 || unused[0].URL != "gone" || len(r.Findings) != 1 || r.Findings[0].RuleID != "upkeep.x" || len(r.Accepted) != 2 {
 		t.Errorf("expired=%v findings=%v accepted=%v", expired, r.Findings, r.Accepted)
 	}
 }

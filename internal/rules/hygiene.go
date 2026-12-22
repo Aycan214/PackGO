@@ -41,7 +41,7 @@ func (r *run) npmUsage(m *inventory.Manifest, res *usage.Result) {
 				id = "hygiene.unused-dev"
 			}
 			f := r.declared(id, m, d)
-			f.Evidence = i18n.Tf("its name stands nowhere in the %d files that were read, only in package.json", res.Sources)
+			f.Evidence = i18n.Tf("its name stands nowhere in the %d source file(s) that were read, only in package.json", res.Sources)
 			if u.Verdict == usage.ProbablyUnused {
 				f.Confidence = scanner.ConfidenceReview
 				if len(u.Docs) == 0 {

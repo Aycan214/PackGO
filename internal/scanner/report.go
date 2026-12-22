@@ -406,9 +406,9 @@ func Glob(pattern, s string) bool {
 	return strings.HasSuffix(s, parts[len(parts)-1])
 }
 
-// ApplySuppressions removes accepted findings. Suppressions past their Until
-// date are not applied and are returned, so the caller can warn about them.
-func (r *Report) ApplySuppressions(list []Suppression, now time.Time) (expired []Suppression) {
+// ApplySuppressions removes accepted findings. It returns the suppressions
+// past their Until date, which are not applied, and those that match nothing.
+func (r *Report) ApplySuppressions(list []Suppression, now time.Time) (expired, unused []Suppression) {
 	var active []Suppression
 	for _, s := range list {
 		if !s.Until.IsZero() && now.After(s.Until) {
@@ -418,8 +418,17 @@ func (r *Report) ApplySuppressions(list []Suppression, now time.Time) (expired [
 		active = append(active, s)
 	}
 	removed := map[string]int{}
+	used := make([]bool, len(active))
 	r.Findings = slices.DeleteFunc(r.Findings, func(f Finding) bool {
-		i := slices.IndexFunc(active, func(s Suppression) bool { return s.matches(f) })
+		i := -1
+		for j, s := range active {
+			if s.matches(f) {
+				used[j] = true
+				if i < 0 {
+					i = j
+				}
+			}
+		}
 		if i < 0 {
 			return false
 		}
@@ -430,5 +439,10 @@ func (r *Report) ApplySuppressions(list []Suppression, now time.Time) (expired [
 	for i := range r.Checks {
 		r.Checks[i].Findings -= removed[r.Checks[i].ID]
 	}
-	return expired
+	for i, s := range active {
+		if !used[i] {
+			unused = append(unused, s)
+		}
+	}
+	return expired, unused
 }

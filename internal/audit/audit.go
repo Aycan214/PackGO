@@ -42,6 +42,7 @@ type Options struct {
 	Keep       []string
 	Allow      []string // licenses
 	Deny       []string
+	Ignore     []scanner.Suppression // findings that were accepted
 	Now        time.Time
 	Client     *httpx.Client // nil makes one
 	// Progress is told what is being done, for people who wait.
@@ -87,6 +88,8 @@ type Result struct {
 	Report *scanner.Report
 	Input  *rules.Input
 	Tree   *project.Tree
+	// Expired and Unused are ignore entries that did nothing.
+	Expired, Unused []scanner.Suppression
 }
 
 // Run checks a project. The error is only set if there is nothing to report
@@ -169,9 +172,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			rep.Findings = append(rep.Findings, f)
 		}
 	}
+	// Before the plan: it must not tell anybody to fix what they accepted.
+	var unused []scanner.Suppression
+	res.Expired, unused = rep.ApplySuppressions(opts.Ignore, opts.Now)
+	rep.Finish()
 	rep.Plan = plan.Build(ctx, in, rep.Findings)
 	rep.Packages = list(in, rep.Findings)
 	rep.Checks = checks(in, cats, on)
+	for _, x := range unused {
+		// An entry for a rule that didn't run or couldn't is not useless.
+		ran := func(r scanner.Rule) bool {
+			prefix, all := strings.CutSuffix(x.Rule, "*")
+			return (r.ID == x.Rule || all && strings.HasPrefix(r.ID, prefix)) && on[r.ID] && slices.ContainsFunc(rep.Checks, func(c scanner.CheckResult) bool {
+				return c.ID == string(r.Category) && c.Status != scanner.StatusSkipped && c.Status != scanner.StatusError
+			})
+		}
+		if slices.ContainsFunc(rep.Rules, ran) {
+			res.Unused = append(res.Unused, x)
+		}
+	}
 	coverPrivate(rep, in)
 	for _, s := range h.Stats() {
 		src := scanner.Source{Name: s.Name, URL: "https://" + s.Host, Requests: s.Requests, Cached: s.Cached}

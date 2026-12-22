@@ -197,16 +197,20 @@ func (c *checkFlags) check(ctx context.Context, target string, cfg *fileConfig) 
 	}
 	say, done := progress()
 	opts.Progress = say
+	if cfg != nil {
+		opts.Ignore = cfg.ignore
+	}
 	res, err := audit.Run(ctx, opts)
 	done()
 	if err != nil {
 		return nil, opts, err
 	}
 	reporter.Localize(res.Report)
-	if cfg != nil {
-		for _, s := range res.Report.ApplySuppressions(cfg.ignore, time.Now()) {
-			fmt.Fprintf(os.Stderr, "Warning: the ignore entry for %s in %s expired on %s, so its findings are reported again\n", s.Rule, cfg.path, s.Until.Format("2006-01-02"))
-		}
+	for _, s := range res.Expired {
+		fmt.Fprintf(os.Stderr, "Warning: the ignore entry for %s in %s expired on %s, so its findings are reported again\n", s.Rule, cfg.path, s.Until.Format("2006-01-02"))
+	}
+	for _, s := range res.Unused {
+		fmt.Fprintf(os.Stderr, "Warning: the ignore entry for %s in %s matches nothing and can go\n", strings.TrimSpace(s.Rule+" "+s.URL), cfg.path)
 	}
 	return res, opts, nil
 }

@@ -1,0 +1,21 @@
+# Changelog
+
+## [Unreleased]
+
+The first version.
+
+- Reads npm, Yarn (1 and Berry), pnpm, Bun and Go projects, with workspaces and
+  several lock files.
+- 36 rules in seven groups: malicious packages, known vulnerabilities, supply
+  chain, upkeep, unused and misplaced packages, lock files, licenses.
+- A priority from what is known about each vulnerability: attacks seen (CISA KEV),
+  probability of one (EPSS), and whether the project uses the package at all. For
+  Go, whether the vulnerable package is imported.
+- A plan with the few commands that close the most. Packages that only accept
+  each other move together.
+- `packgo fix` takes out unused packages and moves misplaced ones, in
+  `package.json` and `package-lock.json`, with a backup and `packgo undo`.
+- `packgo why` for one package.
+- Terminal, HTML, JSON, SARIF, Markdown, JUnit, GitLab and GitHub reports, a
+  badge, a baseline, and English and Turkish throughout.
+- A GitHub Action.

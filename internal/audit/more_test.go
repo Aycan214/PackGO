@@ -248,3 +248,21 @@ func TestPlanKeepsPeersTogether(t *testing.T) {
 		t.Errorf("want a warning:\n%s%+v", steps(res), res.Report.Plan)
 	}
 }
+
+// What was accepted is not in the plan either, and an entry that does nothing
+// is named.
+func TestIgnore(t *testing.T) {
+	w := &testnet.World{NPM: npm{"a": {"1.0.0": {}, "2.0.0": {}}, "b": {"1.0.0": {}, "2.0.0": {}}}, Vulns: []testnet.Vuln{
+		{ID: "GHSA-1", Package: "a", Severity: "HIGH", Summary: "Bad thing", Fixed: "2.0.0"}, {ID: "GHSA-2", Package: "b", Severity: "HIGH", Summary: "Bad thing", Fixed: "2.0.0"}}}
+	pkg := `{"name": "app", "dependencies": {"a": "^1.0.0", "b": "^1.0.0"}}`
+	res := check(t, w, map[string]string{"package.json": pkg, "package-lock.json": w.Lock(pkg, "a@1.0.0", "b@1.0.0"), "a.js": "import 'a'; import 'b'"}, func(o *Options) {
+		o.Only = []string{"vuln"}
+		o.Ignore = []scanner.Suppression{{Rule: "vuln.known", URL: "a"}, {Rule: "vuln.known", URL: "c"}, {Rule: "license.denied"}}
+	})
+	if len(res.Report.Findings) != 1 || len(res.Report.Accepted) != 1 || len(res.Report.Plan) != 1 || res.Report.Plan[0].Package != "b" {
+		t.Errorf("a is accepted: %+v\n%s", res.Report.Accepted, steps(res))
+	}
+	if len(res.Unused) != 1 || res.Unused[0].URL != "c" {
+		t.Errorf("only the entry for c is useless: %+v", res.Unused)
+	}
+}

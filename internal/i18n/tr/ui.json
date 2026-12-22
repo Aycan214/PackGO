@@ -240,7 +240,7 @@
     "it is another package of this project; it may be listed so that it gets built first": "bu projenin başka bir paketi; önce derlensin diye yazılmış olabilir",
     "it is not in the lock file either, so it may be an alias or a module that a tool creates": "kilit dosyasında da yok; bir takma ad ya da bir aracın oluşturduğu bir modül olabilir",
     "it still has Git merge conflict markers (<<<<<<<)": "içinde hâlâ Git birleştirme çakışması işaretleri var (<<<<<<<)",
-    "its name stands nowhere in the %d files that were read, only in package.json": "adı, okunan %d dosyanın hiçbirinde geçmiyor, yalnızca package.json içinde var",
+    "its name stands nowhere in the %d source file(s) that were read, only in package.json": "adı, okunan %d dosyanın hiçbirinde geçmiyor, yalnızca package.json içinde var",
     "keep": "kalsın",
     "keeps your packages healthy • by Larch Studios": "paketlerinizi sağlıklı tutar • Larch Studios",
     "last release %s": "son sürüm %s",
