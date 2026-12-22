@@ -2,10 +2,13 @@ package usage
 
 import (
 	"context"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/Aycan214/packgo/internal/inventory"
 )
 
 // echoes takes a last look before a package is called unused: its name must
@@ -13,11 +16,15 @@ import (
 // another folder can read node_modules/harfbuzzjs, and a CI job can run
 // "npx ovsx". Documentation doesn't count.
 func (a *analysis) echoes(ctx context.Context) error {
-	open := map[string][]*Use{}
-	for _, r := range a.results {
+	type claim struct {
+		*Use
+		m *inventory.Manifest
+	}
+	open := map[string][]claim{}
+	for m, r := range a.results {
 		for name, u := range r.Uses {
-			if u.Verdict == Unused || u.Verdict == ProbablyUnused {
-				open[name] = append(open[name], u)
+			if (u.Verdict == Unused || u.Verdict == ProbablyUnused) && u.shadow.File == "" {
+				open[name] = append(open[name], claim{u, m})
 			}
 		}
 	}
@@ -83,7 +90,11 @@ func (a *analysis) echoes(ctx context.Context) error {
 				}
 				continue
 			}
+			ms, _ := a.owners(h.at.File)
 			for _, u := range open[h.name] {
+				if len(ms) > 0 && ms[0] != u.m && !a.packs(u.m) && a.declaresApart(ms[0], u.m, h.name) || h.name == "tsx" && path.Base(h.at.File) == "components.json" {
+					continue // it means the other one's, or a setting of shadcn
+				}
 				if u.Verdict == Unclear || slices.ContainsFunc(u.Docs, func(p Place) bool { return p.File == h.at.File }) {
 					continue // that comment is known already
 				}

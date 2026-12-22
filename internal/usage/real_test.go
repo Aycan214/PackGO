@@ -22,6 +22,9 @@ func TestReal(t *testing.T) {
 	}
 	dirs, _ := os.ReadDir(root)
 	for _, d := range dirs {
+		if only := os.Getenv("PACKGO_ONLY"); only != "" && only != d.Name() {
+			continue
+		}
 		p, tree, err := project.Load(t.Context(), filepath.Join(root, d.Name()))
 		if err != nil {
 			t.Fatal(err)
@@ -36,6 +39,9 @@ func TestReal(t *testing.T) {
 		missing, unsure := 0, 0
 		for m, r := range res {
 			for name, u := range r.Uses {
+				if why := os.Getenv("PACKGO_WHY"); why != "" && strings.Contains(" "+why+" ", " "+name+" ") {
+					t.Logf("%s %s: verdict %d code %v types %v tests %v other %v (%s) leans %q on %q mentions %v idle %v", m.Path, name, u.Verdict, u.Code, u.Types, u.Tests, u.Other, u.Why, u.Leans, u.on, u.Mentions, u.Idle)
+				}
 				count[u.Verdict]++
 				switch u.Verdict {
 				case Unused:

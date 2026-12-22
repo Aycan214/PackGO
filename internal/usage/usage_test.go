@@ -149,24 +149,33 @@ func TestIdleFiles(t *testing.T) {
 		files map[string]string
 		want  bool
 	}{
-		"nobody names it":               {nil, true},
-		"another idle file names it":    {map[string]string{"src/components/ui/panel.tsx": "import './graph'"}, true},
-		"two idle files in a circle":    {map[string]string{"src/components/ui/panel.tsx": "import './graph'", "src/components/ui/graph.tsx": "import 'chart'; import './panel'"}, true},
-		"documentation of its own name": {map[string]string{"README.md": "the graph is nice"}, true},
-		"imported":                      {map[string]string{"src/app.tsx": "import '@/components/ui/graph'"}, false},
-		"imported in other letters":     {map[string]string{"src/app.tsx": "import '@/components/ui/Graph'"}, false},
-		"imported by a used file":       {map[string]string{"src/components/ui/button.tsx": "import './graph.js'"}, false},
-		"imported in documentation":     {map[string]string{"docs/a.md": "import G from '@site/src/components/ui/graph'"}, false},
-		"through baseUrl":               {map[string]string{"src/app.tsx": "import 'graph'"}, false},
-		"computed":                      {map[string]string{"src/app.tsx": "import(`./components/ui/${x}.tsx`)"}, false},
-		"pattern":                       {map[string]string{"src/app.tsx": "import.meta.glob('./components/**/*.tsx')"}, false},
-		"pattern with an alias":         {map[string]string{"src/app.tsx": "import.meta.glob('@/components/ui/*.tsx')"}, false},
-		"a whole folder":                {map[string]string{"src/app.tsx": "require.context('./components', true, /tsx$/)"}, false},
-		"a folder that is read":         {map[string]string{"src/app.ts": "import fs from 'node:fs'; fs.readdirSync(path.join(root, 'components'))"}, false},
-		"another file uses the package": {map[string]string{"src/x.ts": "import 'chart'"}, false},
-		"a page":                        {map[string]string{"src/components/ui/graph.tsx": "", "src/pages/ui/graph.tsx": "import 'chart'"}, false},
-		"loaded by the framework":       {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "nuxt": "3"}}`}, false},
-		"a published library":           {map[string]string{"package.json": `{"name": "t", "main": "src/main.tsx", "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
+		"nobody names it":                {nil, true},
+		"another idle file names it":     {map[string]string{"src/components/ui/panel.tsx": "import './graph'"}, true},
+		"two idle files in a circle":     {map[string]string{"src/components/ui/panel.tsx": "import './graph'", "src/components/ui/graph.tsx": "import 'chart'; import './panel'"}, true},
+		"documentation of its own name":  {map[string]string{"README.md": "the graph is nice"}, true},
+		"a closing tag and a route":      {map[string]string{"src/app.tsx": "import '@/components/ui/button'; <graph>x</graph>; go('/graph'); fetch('https://x.test/api/graph'); import './graph'"}, true},
+		"text of another folder":         {map[string]string{"x.go": `"api/graph"`}, true},
+		"its name in its own text":       {map[string]string{"src/components/ui/graph.tsx": "import 'chart'; <div data-slot=\"chart\"/>"}, true},
+		"its folder in another language": {map[string]string{"x.go": `"ui/graph"`}, false},
+		"added to a folder":              {map[string]string{"src/app.tsx": "load(dir + '/graph')"}, false},
+		"added to a computed folder":     {map[string]string{"src/app.tsx": "import(`${dir}/graph`)"}, false},
+		"alias of its own":               {map[string]string{"src/app.tsx": "import '@ui/graph'"}, false},
+		"alias in the settings":          {map[string]string{"tsconfig.json": `{"compilerOptions": {"paths": {"parts/*": ["./src/components/ui/*"]}}}`, "src/app.tsx": "import 'parts/graph'"}, false},
+		"imported from below":            {map[string]string{"src/x/y.ts": "import '../components/ui/graph'"}, false},
+		"imported":                       {map[string]string{"src/app.tsx": "import '@/components/ui/graph'"}, false},
+		"imported in other letters":      {map[string]string{"src/app.tsx": "import '@/components/ui/Graph'"}, false},
+		"imported by a used file":        {map[string]string{"src/components/ui/button.tsx": "import './graph.js'"}, false},
+		"imported in documentation":      {map[string]string{"docs/a.md": "import G from '@site/src/components/ui/graph'"}, false},
+		"through baseUrl":                {map[string]string{"src/app.tsx": "import 'graph'"}, false},
+		"computed":                       {map[string]string{"src/app.tsx": "import(`./components/ui/${x}.tsx`)"}, false},
+		"pattern":                        {map[string]string{"src/app.tsx": "import.meta.glob('./components/**/*.tsx')"}, false},
+		"pattern with an alias":          {map[string]string{"src/app.tsx": "import.meta.glob('@/components/ui/*.tsx')"}, false},
+		"a whole folder":                 {map[string]string{"src/app.tsx": "require.context('./components', true, /tsx$/)"}, false},
+		"a folder that is read":          {map[string]string{"src/app.ts": "import fs from 'node:fs'; fs.readdirSync(path.join(root, 'components'))"}, false},
+		"another file uses the package":  {map[string]string{"src/x.ts": "import 'chart'"}, false},
+		"a page":                         {map[string]string{"src/components/ui/graph.tsx": "", "src/pages/ui/graph.tsx": "import 'chart'"}, false},
+		"loaded by the framework":        {map[string]string{"package.json": `{"name": "t", "private": true, "dependencies": {"chart": "1", "nuxt": "3"}}`}, false},
+		"a published library":            {map[string]string{"package.json": `{"name": "t", "main": "src/main.tsx", "version": "1.0.0", "dependencies": {"chart": "1"}}`}, false},
 	} {
 		files := map[string]string{"package.json": pkg}
 		for _, m := range []map[string]string{idle, c.files} {
@@ -209,4 +218,79 @@ func TestLeaningOnUnused(t *testing.T) {
 	delete(files, "src/b.vue")
 	files["src/a.js"] += "; import 'kit/dist/kit.scss'"
 	check(map[string]Verdict{"sass": Unclear, "kit": Used, "styled": Used, "base": Used, "@types/kit": Used})
+}
+
+func TestNamesOfNode(t *testing.T) {
+	const code = "import fs from 'fs'; import url from 'url'; import 'util/'"
+	for name, c := range map[string]struct {
+		extra string
+		want  map[string]Verdict
+	}{
+		"plain":     {`"private": true`, map[string]Verdict{"fs": ProbablyUnused, "url": ProbablyUnused, "util": Used}},
+		"bundled":   {`"private": true, "devDependencies": {"vite": "7"}`, map[string]Verdict{"fs": ProbablyUnused, "url": Used, "util": Used}},
+		"published": {`"version": "1.0.0", "main": "src/a.js"`, map[string]Verdict{"fs": ProbablyUnused, "url": Used, "util": Used}},
+	} {
+		r := analyze(t, map[string]string{"package.json": `{"name": "t", ` + c.extra + `, "dependencies": {"fs": "0", "url": "0", "util": "0"}}`, "src/a.js": code})
+		for p, want := range c.want {
+			if u := r.Uses[p]; u.Verdict != want {
+				t.Errorf("%s: %s: verdict %d (%s), want %d", name, p, u.Verdict, u.Reason, want)
+			}
+		}
+	}
+}
+
+// The root lists what only a package below uses.
+func TestAnotherPartUsesIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		root, below string
+		want        Verdict
+	}{
+		"declares it itself":  {`{}`, `{"left-pad": "1"}`, ProbablyUnused},
+		"does not":            {`{}`, `{}`, Used},
+		"left out of a build": {`{"next": "16"}`, `{"left-pad": "1"}`, Unclear},
+	} {
+		r := analyze(t, map[string]string{
+			"package.json":            `{"name": "t", "private": true, "workspaces": ["packages/*"], "dependencies": {"left-pad": "1"}, "devDependencies": ` + c.root + `}`,
+			"packages/a/package.json": `{"name": "a", "private": true, "dependencies": ` + c.below + `}`,
+			"packages/a/x.js":         "import 'left-pad'",
+		})
+		if u := r.Uses["left-pad"]; u.Verdict != c.want {
+			t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, c.want)
+		}
+	}
+}
+
+func TestWordsInSettings(t *testing.T) {
+	for name, c := range map[string]struct {
+		dep, file, text string
+		want            Verdict
+	}{
+		"plugin of another tool": {"@bufbuild/protoc-gen-es", "buf.gen.yaml", "plugins:\n  - local: protoc-gen-es\n", Unclear},
+		"service":                {"redis", "docker-compose.yml", "services:\n  redis:\n    image: redis\n", Unclear},
+		"comment in JSON":        {"history", "tsconfig.json", "{// for the history\n}", Unused},
+		"setting of shadcn":      {"tsx", "components.json", `{"tsx": true}`, ProbablyUnused},
+	} {
+		u := analyze(t, map[string]string{"package.json": `{"name": "t", "devDependencies": {"` + c.dep + `": "1"}}`, "a.js": "", c.file: c.text}).Uses[c.dep]
+		if u.Verdict != c.want {
+			t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, c.want)
+		}
+	}
+}
+
+// @babel/helper wants @babel/core from whoever installs it, which is
+// @babel/core itself.
+func TestPeerOfItsOwnParts(t *testing.T) {
+	const deps = `"dependencies": {"core": "1", "tool": "1", "base": "1"}`
+	r := analyze(t, map[string]string{
+		"package.json": `{"name": "t", ` + deps + `}`,
+		"package-lock.json": `{"lockfileVersion": 3, "packages": {"": {"name": "t", ` + deps + `},
+			"node_modules/core": {"version": "1.0.0", "dependencies": {"helper": "1"}}, "node_modules/helper": {"version": "1.0.0", "peerDependencies": {"core": "*"}},
+			"node_modules/tool": {"version": "1.0.0", "dependencies": {"part": "1"}}, "node_modules/part": {"version": "1.0.0", "peerDependencies": {"base": "*"}}, "node_modules/base": {"version": "1.0.0"}}}`,
+		"a.js": "import 'tool'",
+	})
+	for name, want := range map[string]Verdict{"core": Unused, "tool": Used, "base": Used} {
+		if u := r.Uses[name]; u.Verdict != want {
+			t.Errorf("%s: verdict %d (%s %s), want %d", name, u.Verdict, u.Reason, u.on, want)
+		}
+	}
 }

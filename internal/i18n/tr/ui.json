@@ -253,6 +253,8 @@
     "Source code of the project is missing in this folder: %s. The missing part may use these packages.": "Projenin kaynak kodunun bir kısmı bu klasörde yok: %s. Eksik kısım bu paketleri kullanıyor olabilir.",
     "Get the whole project first (%s), then run PackGO again.": "Önce projenin tamamını al (%s), sonra PackGO'yu yeniden çalıştır.",
     "none of the %d Go files imports it, but %s": "%d Go dosyasının hiçbiri onu içe aktarmıyor, ama %s",
+    "%s imports this name, but Node.js has a module of its own with it and loads that one": "%s bu adı içe aktarıyor ama Node.js'in aynı adda kendi modülü var ve o yükleniyor",
+    "this package does not use it; %s, another part of the project, does, and declares it itself": "bu paket onu kullanmıyor; projenin başka bir parçası olan %s kullanıyor ve onu kendisi de bildiriyor",
     "it is another package of this project; it may be listed so that it gets built first": "bu projenin başka bir paketi; önce derlensin diye yazılmış olabilir",
     "it is not in the lock file either, so it may be an alias or a module that a tool creates": "kilit dosyasında da yok; bir takma ad ya da bir aracın oluşturduğu bir modül olabilir",
     "it still has Git merge conflict markers (<<<<<<<)": "içinde hâlâ Git birleştirme çakışması işaretleri var (<<<<<<<)",

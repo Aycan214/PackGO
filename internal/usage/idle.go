@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"bytes"
 	"context"
 	"path"
 	"regexp"
@@ -29,7 +30,8 @@ var (
 	partExt    = map[string]bool{".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".mjs": true, ".cjs": true, ".mts": true, ".cts": true, ".vue": true, ".svelte": true}
 	// finders load the files of such folders by themselves.
 	finders    = []string{"nuxt", "nuxt3", "@nuxt/kit", "unplugin-auto-import", "unplugin-vue-components", "vite-plugin-components", "@vuetify/loader-shared", "ember-source", "ember-cli", "@docusaurus/core", "vitepress", "vuepress", "@redwoodjs/core", "@adonisjs/core", "@strapi/strapi", "gatsby-plugin-mdx", "babel-plugin-import-glob", "require-all", "require-dir", "require-directory", "glob-import", "@wordpress/scripts", "@stencil/core", "sails", "meteor-node-stubs"}
-	fileName   = regexp.MustCompile(`[/\\]([\w$@.+-]+)`)
+	filePath   = regexp.MustCompile(`[\w$@.+~#-]*(?:[/\\]+[\w$@.+~#-]+)+`)
+	splitPath  = regexp.MustCompile(`[/\\]+`)
 	namable    = regexp.MustCompile(`^[\w$@.+-]+$`)
 	listsFiles = regexp.MustCompile(`^(node:)?fs(/promises)?$|^(fs-extra|glob|globby|fast-glob|tinyglobby|graceful-fs|require-context)$`)
 )
@@ -52,11 +54,11 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 			continue
 		}
 		for _, u := range r.Uses {
-			if len(u.Code)+len(u.Types) == 0 || len(u.Tests)+len(u.Other)+len(u.Mentions) > 0 || len(u.Code) >= maxPlaces || len(u.Types) >= maxPlaces {
+			if len(u.Code)+len(u.Types) == 0 || len(u.Tests)+len(u.Other) > 0 || len(u.Code) >= maxPlaces || len(u.Types) >= maxPlaces || len(u.Mentions) >= maxPlaces {
 				continue
 			}
 			c := candidate{use: u}
-			for _, p := range slices.Concat(u.Code, u.Types) {
+			for _, p := range slices.Concat(u.Code, u.Types, u.Mentions) {
 				if !part[p.File] {
 					c.files = nil
 					break
@@ -81,11 +83,12 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 	}
 	users := map[string][]string{}
 	used := map[string]bool{}
-	names := func(by, name string) {
+	// names notes that by names a file, whose path has to fit.
+	names := func(by, name string, fits func(target, name string) bool) {
 		// "/x.y.js" can mean x.y.js, x.y.js.ts and x.y.ts.
 		for name = strings.ToLower(name); ; {
 			for _, target := range byName[name] {
-				if target != by && !slices.Contains(users[target], by) {
+				if target != by && fits(strings.ToLower(target), name) && !slices.Contains(users[target], by) {
 					users[target] = append(users[target], by)
 				}
 			}
@@ -94,6 +97,32 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 				return
 			}
 			name = name[:i]
+		}
+	}
+	anyFile := func(string, string) bool { return true }
+	paths := func(by string, data []byte) {
+		code := jsimports.Handles(by)
+		for _, at := range filePath.FindAllIndex(data, -1) {
+			seg := splitPath.Split(strings.ToLower(string(data[at[0]:at[1]])), -1)
+			for i := 1; i < len(seg); i++ {
+				if byName[seg[i]] == nil && !strings.Contains(seg[i], ".") {
+					continue
+				}
+				prev := seg[i-1]
+				switch {
+				case prev == "" && at[0] > 0 && data[at[0]-1] == '<': // </label>
+				case prev == "" && (at[0] == 0 || strings.IndexByte(" \t\r\n\"'`(=,:;>[{", data[at[0]-1]) >= 0) && !(code && joined(data[:at[0]])):
+					// "/label" is a route, or lies at the top
+				case (prev == "." || prev == "..") && code:
+					// ./label and ../ui/label, seen from this file
+					where := strings.ToLower(path.Join(folder(by), path.Join(seg[:i]...)))
+					names(by, seg[i], func(target, name string) bool { return folder(target) == strings.TrimPrefix(where, "/") })
+				case prev == "" || strings.ContainsAny(prev[:1], ".@~#$") || a.aliases[prev]:
+					names(by, seg[i], anyFile)
+				default:
+					names(by, seg[i], func(target, _ string) bool { return strings.Contains("/"+folder(target)+"/", "/"+prev+"/") })
+				}
+			}
 		}
 	}
 	var unread bool
@@ -112,9 +141,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 		if isBinary(data) {
 			continue
 		}
-		for _, m := range fileName.FindAllSubmatch(data, -1) {
-			names(f.Path, string(m[1]))
-		}
+		paths(f.Path, data)
 	}
 	if unread {
 		return nil // it may name any of them
@@ -141,7 +168,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 		lists := false // it reads folders
 		for _, i := range s.code.Imports {
 			if !strings.Contains(i.Spec, "/") { // found through "baseUrl"
-				names(s.file.Path, i.Spec)
+				names(s.file.Path, i.Spec, anyFile)
 			}
 			lists = lists || listsFiles.MatchString(i.Spec)
 		}
@@ -181,6 +208,13 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 		}
 	}
 	return nil
+}
+
+// joined reports whether the text that starts here gets added to another:
+// dir + "/label", join(dir, "/label").
+func joined(before []byte) bool {
+	t := bytes.TrimRight(before, " \t\r\n\"'`")
+	return len(t) < len(before) && len(t) > 0 && (t[len(t)-1] == '+' || t[len(t)-1] == ',')
 }
 
 // isPart reports whether a file is a shared part that has to be imported.

@@ -60,6 +60,8 @@ type Use struct {
 	on    string
 	// leaned is what it leaned on, before that turned out to be unused.
 	leaned string
+	// shadow is an import of its name that loads a module of Node.js instead.
+	shadow Place
 	// Mentions are places that name it without clearly using it.
 	Mentions []Place
 	// Docs are mentions in documentation and comments.
@@ -123,8 +125,10 @@ type analysis struct {
 	aliases map[string]bool // first segments of path aliases
 	locked  map[string]*inventory.Package
 	index   map[*inventory.Manifest]*index
-	// anywhere is one import of a package from any file of the project.
+	// anywhere is one import of a package from any file of the project, users
+	// the parts of the project that import it.
 	anywhere map[string]Place
+	users    map[string]map[*inventory.Manifest]bool
 	byName   map[string]*inventory.Manifest
 	styles   map[string]bool // kinds of style sheets that something names
 	sources  int             // code files read in the whole project
@@ -151,7 +155,7 @@ type scanned struct {
 
 // AnalyzeNPM works out the usage of every package.json.
 func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts Options) (map[*inventory.Manifest]*Result, error) {
-	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, byName: map[string]*inventory.Manifest{}}
+	a := &analysis{p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}}
 	for _, m := range p.Manifests {
 		if m.Ecosystem != inventory.NPM || m.Problem != "" {
 			continue
@@ -383,21 +387,31 @@ func (u *Use) other(p Place, why string) {
 
 // file adds the evidence of one file.
 func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*Missing) {
+	ms, example := a.owners(s.file.Path)
+	seen := func(name string, line int) {
+		if _, ok := a.anywhere[name]; !ok {
+			a.anywhere[name] = Place{s.file.Path, line}
+			a.users[name] = map[*inventory.Manifest]bool{}
+		}
+		if len(ms) > 0 {
+			a.users[name][ms[0]] = true
+		} else {
+			a.users[name][nil] = true
+		}
+	}
 	for _, i := range s.code.Imports {
-		name := jsimports.PackageOf(i.Spec)
-		if _, ok := a.anywhere[name]; !ok && name != "" {
-			a.anywhere[name] = Place{s.file.Path, i.Line}
+		if name := jsimports.PackageOf(i.Spec); name != "" {
+			seen(name, i.Line)
 		}
 	}
 	if s.kind == kindShell || s.kind == kindConfig {
 		// A CI file at the top can run a tool that a package below declares.
 		for _, w := range s.words {
-			if _, ok := a.anywhere[w.text]; !ok && !plainWord(w.text) {
-				a.anywhere[w.text] = Place{s.file.Path, w.line}
+			if !plainWord(w.text) {
+				seen(w.text, w.line)
 			}
 		}
 	}
-	ms, example := a.owners(s.file.Path)
 	if len(ms) == 0 {
 		return
 	}
@@ -426,6 +440,8 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 		if u := a.use(ms, name); u != nil {
 			found = true
 			switch {
+			case i.Spec == name && a.shadowed(ms[0], name):
+				u.shadow = at(i.Line)
 			case i.Type || i.Kind == jsimports.Reference:
 				note(&u.Types, at(i.Line))
 			case i.Kind == jsimports.Style, vagueDir.MatchString(a.below(ms[0], s.file.Path)) && !testFile.MatchString(s.file.Path):
@@ -488,8 +504,18 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 			u.other(at(l.Line), "path")
 		}
 	}
+	compose := composeFile.MatchString(s.file.Path)
 	for _, w := range s.words {
 		p := at(w.line)
+		if s.kind == kindConfig && plainWord(w.text) && !w.quoted && jsonFile.MatchString(s.file.Path) || w.text == "tsx" && path.Base(s.file.Path) == "components.json" {
+			continue // in a comment, or a setting of shadcn
+		}
+		if compose && plainWord(w.text) { // "redis" is a service and an image
+			if u := a.use(ms, w.text); u != nil {
+				note(&u.Mentions, p)
+			}
+			continue
+		}
 		switch s.kind {
 		case kindDocs:
 			if u := a.use(ms, w.text); u != nil && !plainWord(w.text) {
@@ -501,7 +527,12 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 				a.literal(ms, w.text, p, s.kind == kindConfig, s.file.Path)
 			}
 		default:
-			if u := a.use(ms, w.text); u != nil && (!plainWord(w.text) || w.quoted) {
+			if plainWord(w.text) && !w.quoted {
+				continue
+			}
+			if u := a.use(ms, w.text); u != nil {
+				note(&u.Mentions, p)
+			} else if u := a.binOwner(ms, w.text); u != nil { // plugins: [{local: protoc-gen-es}]
 				note(&u.Mentions, p)
 			}
 		}
@@ -641,7 +672,7 @@ func (a *analysis) bins(d *inventory.Dependency) []string {
 // handCommand returns a command that a package is known to bring along, or "".
 func (a *analysis) handCommand(d *inventory.Dependency) string {
 	if d.Package != nil {
-		if len(d.Package.Bin) > 0 {
+		if len(d.Package.Bin) > 0 && d.Package.Bin[0] != "" {
 			return d.Package.Bin[0]
 		}
 		if a.opts.Bins != nil {
@@ -771,6 +802,69 @@ func splitCommand(s string) []string {
 	return out
 }
 
+var (
+	composeFile = regexp.MustCompile(`(?i)(^|/)(docker-)?compose[\w.-]*\.ya?ml$`)
+	jsonFile    = regexp.MustCompile(`(?i)\.jsonc?$`)
+)
+
+// placeholders are packages without a purpose that have the name of a module
+// of Node.js. No tool ever loads them.
+var placeholders = map[string]bool{"fs": true, "child_process": true, "http": true, "https": true, "net": true, "tls": true, "dns": true, "crypto": true, "dgram": true, "cluster": true}
+
+// shadowed reports whether an import of name loads a module of Node.js, and
+// not the package. Bundlers take packages such as "events" for the browser,
+// also when they bundle this package for somebody else.
+func (a *analysis) shadowed(m *inventory.Manifest, name string) bool {
+	if !jsimports.Builtin(name) {
+		return false
+	}
+	if placeholders[name] {
+		return true
+	}
+	if m.NPM.PublishesCode {
+		return false
+	}
+	for ; m != nil; m = m.Parent {
+		if slices.ContainsFunc(m.Deps, func(d *inventory.Dependency) bool { return bundlers[d.Name] }) {
+			return false
+		}
+	}
+	return true
+}
+
+// packers are tools that can leave packages out of what they build. The app
+// has to bring those along, even if only another part of the project names them.
+var packers = []string{"next", "nuxt", "nuxt3", "astro", "@sveltejs/kit", "@remix-run/dev", "@react-router/dev", "@solidjs/start", "vinxi", "nitro", "nitropack", "esbuild", "tsup", "tsdown", "rollup", "rolldown", "unbuild", "pkgroll", "bunchee", "@vercel/ncc", "electron", "electron-vite", "serverless", "serverless-esbuild", "wrangler", "@nestjs/cli", "nx", "webpack-node-externals", "expo", "react-native"}
+
+func (a *analysis) packs(m *inventory.Manifest) bool {
+	return slices.ContainsFunc(packers, func(n string) bool { return a.declares(m, n) })
+}
+
+// elsewhere reports whether every part of the project that imports a package
+// declares it itself, so that m doesn't have to.
+func (a *analysis) elsewhere(m *inventory.Manifest, name string) bool {
+	if a.packs(m) {
+		return false
+	}
+	for user := range a.users[name] {
+		if !a.declaresApart(user, m, name) {
+			return false
+		}
+	}
+	return true
+}
+
+// declaresApart reports whether a part of the project gets a package from
+// its own package.json or one above it, other than m.
+func (a *analysis) declaresApart(part, m *inventory.Manifest, name string) bool {
+	for x := part; x != nil; x = x.Parent {
+		if x != m && x.Find(name) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // noStyles reports whether a package only compiles style sheets of a kind that
 // the project doesn't have.
 func (a *analysis) noStyles(name string) bool {
@@ -846,6 +940,10 @@ func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 			set(Unclear, "it is another package of this project; it may be listed so that it gets built first")
 		case len(u.Mentions) > 0:
 			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
+		case u.shadow.File != "":
+			set(ProbablyUnused, "%s imports this name, but Node.js has a module of its own with it and loads that one", u.shadow.File)
+		case a.anywhere[name].File != "" && a.elsewhere(r.Manifest, name):
+			set(ProbablyUnused, "this package does not use it; %s, another part of the project, does, and declares it itself", a.anywhere[name].File)
 		case a.anywhere[name].File != "":
 			set(Unclear, "this package does not use it, but %s, another part of the project, names it", a.anywhere[name].File)
 		case a.noStyles(name):

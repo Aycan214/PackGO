@@ -322,10 +322,14 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 			walk(e.To)
 		}
 	}
+	direct := map[string]bool{}
 	for x := m; x != nil; x = x.Parent {
 		for _, d := range x.Deps {
 			if x == m && idle[d.Name] {
 				continue
+			}
+			if d.Package != nil {
+				direct[d.Package.Name] = true
 			}
 			walk(d.Package)
 			// Packages of the project itself are not in the lock file.
@@ -338,7 +342,53 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 			}
 		}
 	}
+	for _, list := range []map[string]string{needed, possible} {
+		for name, by := range list {
+			if a.byName[by] == nil && !direct[by] && m.Find(name) != nil {
+				if list[name] = a.asks(m, idle, name); list[name] == "" {
+					delete(list, name)
+				}
+			}
+		}
+	}
 	return needed, possible
+}
+
+// asks finds a package further down that expects name from the project. It
+// doesn't if one of the packages above it brings name along, and least of all
+// if it is only there because of name.
+func (a *analysis) asks(m *inventory.Manifest, idle map[string]bool, name string) string {
+	seen := map[*inventory.Package]bool{}
+	var walk func(p *inventory.Package) string
+	walk = func(p *inventory.Package) string {
+		if p == nil || seen[p] || p.Name == name {
+			return ""
+		}
+		seen[p] = true
+		if slices.Contains(p.Peers, name) || slices.Contains(p.OptionalPeers, name) {
+			return p.Name
+		}
+		if slices.ContainsFunc(p.Edges, func(e inventory.Edge) bool { return e.To != nil && e.To.Name == name }) {
+			return ""
+		}
+		for _, e := range p.Edges {
+			if by := walk(e.To); by != "" {
+				return by
+			}
+		}
+		return ""
+	}
+	for x := m; x != nil; x = x.Parent {
+		for _, d := range x.Deps {
+			if d.Name == name || x == m && idle[d.Name] {
+				continue
+			}
+			if by := walk(d.Package); by != "" {
+				return by
+			}
+		}
+	}
+	return ""
 }
 
 var aliasKey = regexp.MustCompile(`^[\^]?([@~$\w][\w@./$~-]*?)(/?\*|/?\(\.\*\)|\$)*$`)
