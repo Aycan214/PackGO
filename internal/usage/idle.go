@@ -117,6 +117,7 @@ func (a *analysis) idle(ctx context.Context, files []*scanned) error {
 					// ./label and ../ui/label, seen from this file
 					where := strings.ToLower(path.Join(folder(by), path.Join(seg[:i]...)))
 					names(by, seg[i], func(target, name string) bool { return folder(target) == strings.TrimPrefix(where, "/") })
+				case strings.HasPrefix(prev, "@") && a.locked[prev+"/"+seg[i]] != nil: // a package
 				case prev == "" || strings.ContainsAny(prev[:1], ".@~#$") || a.aliases[prev]:
 					names(by, seg[i], anyFile)
 				default:

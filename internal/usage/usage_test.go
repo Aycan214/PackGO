@@ -268,6 +268,8 @@ func TestWordsInSettings(t *testing.T) {
 		"plugin of another tool": {"@bufbuild/protoc-gen-es", "buf.gen.yaml", "plugins:\n  - local: protoc-gen-es\n", Unclear},
 		"service":                {"redis", "docker-compose.yml", "services:\n  redis:\n    image: redis\n", Unclear},
 		"comment in JSON":        {"history", "tsconfig.json", "{// for the history\n}", Unused},
+		"comment in a script":    {"global", "Dockerfile", "FROM node\n# RUN npm i -g global\n", Unused},
+		"asked by a warning":     {"baseline-browser-mapping", "x.txt", "", Unclear},
 		"setting of shadcn":      {"tsx", "components.json", `{"tsx": true}`, ProbablyUnused},
 	} {
 		u := analyze(t, map[string]string{"package.json": `{"name": "t", "devDependencies": {"` + c.dep + `": "1"}}`, "a.js": "", c.file: c.text}).Uses[c.dep]
@@ -291,6 +293,18 @@ func TestPeerOfItsOwnParts(t *testing.T) {
 	for name, want := range map[string]Verdict{"core": Unused, "tool": Used, "base": Used} {
 		if u := r.Uses[name]; u.Verdict != want {
 			t.Errorf("%s: verdict %d (%s %s), want %d", name, u.Verdict, u.Reason, u.on, want)
+		}
+	}
+}
+
+func TestNeededByTheTool(t *testing.T) {
+	r := analyze(t, map[string]string{
+		"package.json":      `{"name": "t", "private": true, "dependencies": {"@react-router/node": "7", "isbot": "5", "nodemon": "3", "left-pad": "1", "@types/graph": "1"}, "devDependencies": {"@react-router/dev": "7", "webpack": "5", "ts-node": "1"}}`,
+		"webpack.config.ts": "export default {}",
+	})
+	for name, want := range map[string]Verdict{"@react-router/node": Used, "isbot": Used, "ts-node": Used, "nodemon": ProbablyUnused, "left-pad": Unused} {
+		if u := r.Uses[name]; u.Verdict != want {
+			t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, want)
 		}
 	}
 }

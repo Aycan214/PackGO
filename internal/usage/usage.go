@@ -440,7 +440,7 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 		if u := a.use(ms, name); u != nil {
 			found = true
 			switch {
-			case i.Spec == name && a.shadowed(ms[0], name):
+			case (i.Spec == name || jsimports.Builtin(i.Spec) && placeholders[name]) && a.shadowed(ms[0], name):
 				u.shadow = at(i.Line)
 			case i.Type || i.Kind == jsimports.Reference:
 				note(&u.Types, at(i.Line))
@@ -516,7 +516,11 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 			}
 			continue
 		}
-		switch s.kind {
+		kind := s.kind
+		if w.comment {
+			kind = kindDocs
+		}
+		switch kind {
 		case kindDocs:
 			if u := a.use(ms, w.text); u != nil && !plainWord(w.text) {
 				note(&u.Docs, p)
@@ -960,7 +964,9 @@ func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 			set(Unclear, "TypeScript loads @types packages by itself, so PackGO can't see whether the code needs it")
 		case a.sources == 0:
 			set(Unclear, "PackGO found no source code that could use it")
-		case d.Group == inventory.Dev && a.handCommand(d) != "":
+		case pins[name]:
+			set(Unclear, "it holds data for browserslist, and may be listed to give that a newer copy")
+		case (d.Group == inventory.Dev || byHand[name]) && a.handCommand(d) != "":
 			set(ProbablyUnused, "no script runs its command %s, but somebody may type it by hand", a.handCommand(d))
 		case u.leaned != "":
 			set(ProbablyUnused, "only %s needs it, and nothing uses that package", u.leaned)

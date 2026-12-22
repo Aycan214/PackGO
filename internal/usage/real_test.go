@@ -38,9 +38,12 @@ func TestReal(t *testing.T) {
 		count := [4]int{}
 		missing, unsure := 0, 0
 		for m, r := range res {
+			if os.Getenv("PACKGO_WHY") != "" {
+				t.Logf("%s leans computed %v gone %v published %v", m.Path, r.Computed, r.Gone, m.NPM.PublishesCode)
+			}
 			for name, u := range r.Uses {
 				if why := os.Getenv("PACKGO_WHY"); why != "" && strings.Contains(" "+why+" ", " "+name+" ") {
-					t.Logf("%s %s: verdict %d code %v types %v tests %v other %v (%s) leans %q on %q mentions %v idle %v", m.Path, name, u.Verdict, u.Code, u.Types, u.Tests, u.Other, u.Why, u.Leans, u.on, u.Mentions, u.Idle)
+					t.Logf("%s %s: verdict %d code %v types %v tests %v other %v (%s) leans %q on %q mentions %v idle %v because "+u.Reason, append([]any{m.Path, name, u.Verdict, u.Code, u.Types, u.Tests, u.Other, u.Why, u.Leans, u.on, u.Mentions, u.Idle}, u.Args...)...)
 				}
 				count[u.Verdict]++
 				switch u.Verdict {

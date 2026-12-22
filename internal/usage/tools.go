@@ -81,6 +81,13 @@ func shortNames(name string) []short {
 
 var autoLoad = regexp.MustCompile(`^(karma-|grunt-|gulp-|hexo-|cordova-|@capacitor/|@awesome-cordova-plugins/|@ionic-native/|phonegap-|react-native-|@react-native|expo-|generator-|yeoman-|homebridge-|eleventy-|metalsmith-|hubot-|nodebb-|gitbook-|jsdoc-|@typescript/native|prettier-plugin-|@prettier/plugin-|postcss-|cz-|sequelize-|broccoli-|ember-|@ember|vue-cli-plugin-|@vue/cli-plugin-|@storybook/|storybook-|@parcel/|parcel-|rollup-plugin-|serverless-|electron-|@electron|fastify-|@swc/|@next/|@nx/|@nrwl/|@angular/|@angular-|@fontsource|core-js|regenerator-runtime|tslib|@babel/runtime|@esbuild/|@rollup/|@img/|@tailwindcss/|@iconify|@iconify-json/|sass|less|stylus|encoding|pug|coffeescript|coffee-script|conventional-changelog-|bufferutil|utf-8-validate|canvas|sharp|critters|source-map-support|open-cli|patch-package|postinstall|husky|zone\.js)`)
 
+// pins are packages of data that people list to give the tools which bring
+// them along a newer copy. browserslist asks for exactly that.
+var pins = map[string]bool{"baseline-browser-mapping": true, "caniuse-lite": true, "electron-to-chromium": true, "node-releases": true}
+
+// byHand are commands that people type themselves, wherever they are listed.
+var byHand = map[string]bool{"nodemon": true, "pm2": true, "forever": true, "ts-node": true, "ts-node-dev": true, "tsx": true, "concurrently": true, "prisma": true, "typescript": true, "eslint": true, "prettier": true, "sequelize-cli": true, "knex": true, "serve": true, "http-server": true, "json-server": true, "live-server": true, "vercel": true, "netlify-cli": true, "firebase-tools": true, "wrangler": true, "drizzle-kit": true, "typeorm": true, "npm-check-updates": true, "eas-cli": true, "supabase": true}
+
 // autoLoaded reports whether packages with such a name are usually picked up
 // by a framework that finds them by itself.
 func autoLoaded(name string) bool {
@@ -113,6 +120,12 @@ var drivers = []struct {
 	{[]string{"tslib", "@angular/compiler", "@angular/platform-browser-dynamic", "@angular/compiler-cli", "@angular/language-service", "zone.js", "typescript"}, []string{"@angular/core"}},
 	{[]string{"webpack-cli", "webpack-dev-server"}, []string{"webpack"}},
 	{[]string{"grunt-cli"}, []string{"grunt"}},
+	// The build stops without them unless the app has a server entry of its own.
+	{[]string{"@react-router/node", "isbot"}, []string{"@react-router/dev"}},
+	{[]string{"@remix-run/node", "isbot"}, []string{"@remix-run/dev"}},
+	{[]string{"@babel/plugin-proposal-private-property-in-object"}, []string{"react-scripts"}},
+	{[]string{"vue", "vue-router"}, []string{"nuxt"}},
+	{[]string{"svelte", "@sveltejs/vite-plugin-svelte"}, []string{"@sveltejs/kit"}},
 	{[]string{"gulp-cli"}, []string{"gulp"}},
 }
 
@@ -127,7 +140,9 @@ var configOf = []struct {
 	{regexp.MustCompile(`(^|/)(\.stylelintrc|stylelint\.config\.)`), []string{"stylelint"}},
 	{regexp.MustCompile(`(^|/)(\.babelrc|babel\.config\.)`), []string{"@babel/core", "babel-core", "@babel/runtime", "@babel/eslint-parser", "babel-loader"}},
 	{regexp.MustCompile(`(^|/)jest\.config\.`), []string{"jest"}},
-	{regexp.MustCompile(`(^|/)jest\.config\.ts$`), []string{"ts-node"}},
+	// Settings in TypeScript need something that reads them.
+	{regexp.MustCompile(`(?i)(^|/)(jest\.config|webpack\.[^/]*|gulpfile|karma\.conf|wdio\.[^/]*|knexfile|gruntfile)\.[cm]?ts$`), []string{"ts-node", "tsx", "jiti", "esbuild-register", "@swc-node/register", "@swc/register", "sucrase", "@babel/register"}},
+	{regexp.MustCompile(`(^|/)(eslint|postcss)\.config\.[cm]?ts$`), []string{"jiti", "tsx"}},
 	{regexp.MustCompile(`(^|/)vitest\.(config|workspace)\.`), []string{"vitest"}},
 	{regexp.MustCompile(`(^|/)\.mocharc`), []string{"mocha"}},
 	{regexp.MustCompile(`(^|/)\.nycrc`), []string{"nyc"}},
@@ -342,10 +357,10 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 			}
 		}
 	}
-	for _, list := range []map[string]string{needed, possible} {
+	for i, list := range []map[string]string{needed, possible} {
 		for name, by := range list {
 			if a.byName[by] == nil && !direct[by] && m.Find(name) != nil {
-				if list[name] = a.asks(m, idle, name); list[name] == "" {
+				if list[name] = a.asks(m, idle, name, i == 1); list[name] == "" {
 					delete(list, name)
 				}
 			}
@@ -357,7 +372,7 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 // asks finds a package further down that expects name from the project. It
 // doesn't if one of the packages above it brings name along, and least of all
 // if it is only there because of name.
-func (a *analysis) asks(m *inventory.Manifest, idle map[string]bool, name string) string {
+func (a *analysis) asks(m *inventory.Manifest, idle map[string]bool, name string, optional bool) string {
 	seen := map[*inventory.Package]bool{}
 	var walk func(p *inventory.Package) string
 	walk = func(p *inventory.Package) string {
@@ -365,7 +380,7 @@ func (a *analysis) asks(m *inventory.Manifest, idle map[string]bool, name string
 			return ""
 		}
 		seen[p] = true
-		if slices.Contains(p.Peers, name) || slices.Contains(p.OptionalPeers, name) {
+		if !optional && slices.Contains(p.Peers, name) || optional && slices.Contains(p.OptionalPeers, name) {
 			return p.Name
 		}
 		if slices.ContainsFunc(p.Edges, func(e inventory.Edge) bool { return e.To != nil && e.To.Name == name }) {

@@ -78,6 +78,8 @@ type word struct {
 	text   string
 	line   int
 	quoted bool
+	// comment: its line starts with "#".
+	comment bool
 }
 
 func isWordByte(c byte) bool {
@@ -89,10 +91,15 @@ func isWordByte(c byte) bool {
 func findWords(text string, names map[string]bool) []word {
 	var out []word
 	line := 1
+	start, comment := true, false // of the line
 	for i := 0; i < len(text); {
 		c := text[i]
-		if c == '\n' {
+		switch {
+		case c == '\n':
 			line++
+			start, comment = true, false
+		case start && c != ' ' && c != '\t' && c != '\r':
+			start, comment = false, c == '#'
 		}
 		if !isWordByte(c) {
 			i++
@@ -111,7 +118,7 @@ func findWords(text string, names map[string]bool) []word {
 		if names != nil && !known(w, names) {
 			continue
 		}
-		out = append(out, word{w, line, quoted})
+		out = append(out, word{w, line, quoted, comment})
 	}
 	return out
 }
