@@ -1,5 +1,6 @@
 # Internal planning notes and competitor analysis (not published)
-/docs/
+/docs/*
+!/docs/assets/
 
 # Compiled binaries and reports
 /packgo

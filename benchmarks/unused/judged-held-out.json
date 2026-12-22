@@ -1,0 +1,1398 @@
+{
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|puppeteer": [
+"unused",
+"the code imports puppeteer-core, a package of its own"
+],
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|html2canvas": [
+"unused",
+"stands only in comments and in texts for a language model"
+],
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|framer-motion": [
+"unused",
+"stands only in comments and in texts for a language model"
+],
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|tailwindcss-animate": [
+"unused",
+"stands only in comments and in texts for a language model"
+],
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|autoprefixer": [
+"unused",
+"stands only in comments and in texts for a language model"
+],
+"AymarLudovic_v0-brillance-saa-s-landing-page|package.json|typescript": [
+"used",
+"a Next.js project in TypeScript"
+],
+"alleyinteractive_byline-manager|package.json|css-loader": [
+"used",
+"client/config/rules.js"
+],
+"alleyinteractive_byline-manager|package.json|style-loader": [
+"used",
+"client/config/rules.js"
+],
+"alleyinteractive_byline-manager|package.json|babel-loader": [
+"used",
+"client/config/rules.js"
+],
+"alleyinteractive_byline-manager|package.json|babel-polyfill": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|babel-runtime": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|file-loader": [
+"unused",
+"no rule of webpack names it; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|url-loader": [
+"unused",
+"no rule of webpack names it; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|redux": [
+"unused",
+"only the word; the store comes from @wordpress/data; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|@babel/cli": [
+"unused",
+"no script calls babel; the maintainers removed it"
+],
+"alleyinteractive_byline-manager|package.json|eslint-import-resolver-webpack": [
+"open",
+".eslintrc sets \"webpack\" outside of \"import/resolver\", where it has no effect"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/plugins": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/element": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/i18n": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/data": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/edit-post": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/url": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@wordpress/api-fetch": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|@uidotdev/usehooks": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|react-sortable-hoc": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|classnames": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|array-move": [
+"used",
+"client/src/index.js or block-editor.js, the entries of webpack, lead to it"
+],
+"alleyinteractive_byline-manager|package.json|postcss-custom-properties": [
+"used",
+"client/config/postcss.config.js, which rules.js names"
+],
+"alleyinteractive_byline-manager|package.json|postcss-custom-media": [
+"used",
+"client/config/postcss.config.js, which rules.js names"
+],
+"alleyinteractive_byline-manager|package.json|postcss-import": [
+"used",
+"client/config/postcss.config.js, which rules.js names"
+],
+"alleyinteractive_byline-manager|package.json|postcss-nested": [
+"used",
+"client/config/postcss.config.js, which rules.js names"
+],
+"alleyinteractive_byline-manager|package.json|autoprefixer": [
+"used",
+"client/config/postcss.config.js, which rules.js names"
+],
+"alleyinteractive_byline-manager|package.json|webpack-cli": [
+"used",
+"the command webpack needs it"
+],
+"EnzymeML_enzymeml-suite|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"EnzymeML_enzymeml-suite|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-dialog": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-window-state": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-stronghold": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-store": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-shell": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@tauri-apps/plugin-http": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"EnzymeML_enzymeml-suite|package.json|@nivo/line": [
+"used",
+"LineChart.tsx, which Visualisation.tsx shows"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|@tanstack/react-query": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|framer-motion": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|axios": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|react-hook-form": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|tailwind-merge": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|@hookform/resolvers": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|react-quill-new": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|socket.io-client": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|class-variance-authority": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|react-router-dom": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|zod": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|clsx": [
+"used",
+"src/root.tsx and src/routes.ts, the entries of React Router, lead to it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|react-day-picker": [
+"files",
+"only the calendar in PrescriptionForm.tsx, which no page imports"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|@tailwindcss/postcss": [
+"unused",
+"postcss.config.js loads tailwindcss itself"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|@types/react-router-dom": [
+"unused",
+"react-router-dom brings its own types"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|tailwindcss": [
+"used",
+"postcss.config.js"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|@react-router/node": [
+"used",
+"the server entry that React Router puts in needs it"
+],
+"MEDISPACE_MEDISPACE_ECommerce_FE|package.json|isbot": [
+"used",
+"the server entry that React Router puts in needs it"
+],
+"garden-co_classic-jazz|packages/jazz-inspector/package.json|jazz-react-core": [
+"used",
+"src/app.tsx leads to it"
+],
+"garden-co_classic-jazz|examples/passphrase/package.json|jazz-tools": [
+"unused",
+"no file of the example imports it"
+],
+"garden-co_classic-jazz|examples/chat/package.json|zod": [
+"unused",
+"no file of the example imports it"
+],
+"garden-co_classic-jazz|tests/e2e-rn-expo/package.json|nativewind": [
+"unused",
+"neither Metro, Babel nor a file names it"
+],
+"garden-co_classic-jazz|tests/e2e-rn-expo/package.json|@types/react-dom": [
+"open",
+"types without an import"
+],
+"garden-co_classic-jazz|tests/e2e-rn-expo/package.json|expo-dev-client": [
+"open",
+"a native module works without an import"
+],
+"garden-co_classic-jazz|tests/e2e-rn-expo/package.json|expo-system-ui": [
+"open",
+"a native module works without an import"
+],
+"garden-co_classic-jazz|examples/chat-rn/package.json|@op-engineering/op-sqlite": [
+"used",
+"jazz-react-native imports it, and React Native links only what the app itself declares"
+],
+"garden-co_classic-jazz|examples/chat-rn-expo-clerk/package.json|react-native-web": [
+"used",
+"the script \"expo start --web\" needs it"
+],
+"garden-co_classic-jazz|examples/richtext-prosemirror/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"garden-co_classic-jazz|examples/todo-vue/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"garden-co_classic-jazz|starters/svelte-passkey-auth/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"garden-co_classic-jazz|examples/todo-vue/package.json|eslint-plugin-vue": [
+"unused",
+"the example has no settings for ESLint"
+],
+"garden-co_classic-jazz|examples/jazz-paper-scissors/package.json|@radix-ui/react-separator": [
+"files",
+"only separator.tsx, which nothing imports"
+],
+"garden-co_classic-jazz|examples/passkey-svelte/package.json|@types/eslint": [
+"unused",
+"ESLint 9 brings its own types"
+],
+"garden-co_classic-jazz|packages/jazz-betterauth-server-plugin/package.json|jazz-browser": [
+"unused",
+"no file of the package imports it"
+],
+"garden-co_classic-jazz|packages/jazz-expo/package.json|@react-native-community/netinfo": [
+"open",
+"only jazz-react-native-core imports it"
+],
+"garden-co_classic-jazz|homepage/homepage/package.json|jazz-react": [
+"open",
+"only code examples in the documentation"
+],
+"garden-co_classic-jazz|homepage/homepage/package.json|jazz-tools": [
+"open",
+"only code examples in the documentation"
+],
+"garden-co_classic-jazz|homepage/homepage/package.json|rehype-stringify": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"garden-co_classic-jazz|homepage/homepage/package.json|remark-rehype": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"garden-co_classic-jazz|homepage/homepage/package.json|remark-parse": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"garden-co_classic-jazz|homepage/gcmp/package.json|autoprefixer": [
+"used",
+"postcss.config.cjs"
+],
+"garden-co_classic-jazz|tests/cloudflare-workers/package.json|typescript": [
+"open",
+"a tsconfig.json, but no script"
+],
+"guanriyue_decurl|website/package.json|@rspress/plugin-typedoc": [
+"unused",
+"rspress.config.ts does not load it; the maintainers removed it"
+],
+"guanriyue_decurl|website/package.json|@rspress/plugin-sitemap": [
+"unused",
+"rspress.config.ts does not load it; the maintainers removed it"
+],
+"guanriyue_decurl|website/package.json|@rspress/plugin-playground": [
+"unused",
+"rspress.config.ts does not load it; the maintainers removed it"
+],
+"guanriyue_decurl|website/package.json|@rspress/plugin-llms": [
+"unused",
+"rspress.config.ts does not load it; the maintainers removed it"
+],
+"guanriyue_decurl|website/package.json|swr": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|tw-animate-css": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|shadcn": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|tailwindcss": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|lucide-react": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|class-variance-authority": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|@base-ui/react": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|radix-ui": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|clsx": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|tailwind-merge": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|react-router": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|website/package.json|@decurl/react-router": [
+"used",
+"pages of the documentation run it, or tailwind.css imports it"
+],
+"guanriyue_decurl|package.json|@testing-library/jest-dom": [
+"unused",
+"stands nowhere but in package.json"
+],
+"guanriyue_decurl|package.json|@testing-library/react": [
+"used",
+"tests of packages/react-router import it and only the root declares it"
+],
+"guanriyue_decurl|package.json|typescript": [
+"used",
+"scripts of the packages call it and only the root declares it"
+],
+"guanriyue_decurl|package.json|@biomejs/biome": [
+"used",
+"scripts of the packages call it and only the root declares it"
+],
+"uperpenta_rt-editor|package.json|@auth/drizzle-adapter": [
+"unused",
+"stands nowhere but in package.json"
+],
+"uperpenta_rt-editor|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"uperpenta_rt-editor|package.json|eslint-config-next": [
+"used",
+"eslint.config.js extends next/core-web-vitals"
+],
+"uperpenta_rt-editor|package.json|@types/react-dom": [
+"used",
+"a Next.js project in TypeScript"
+],
+"TEDI-Design-System_react|package.json|vite-tsconfig-paths": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|@swc/helpers": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|@swc/core": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|to-string-loader": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|vite-plugin-eslint": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|typescript-plugin-css-modules": [
+"unused",
+"no setting names it; the maintainers removed it"
+],
+"TEDI-Design-System_react|package.json|@storybook/addon-a11y": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|@storybook/addon-designs": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|storybook-addon-pseudo-states": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|@avalane/storybook-addon-status": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|@storybook/addon-essentials": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|@chromatic-com/storybook": [
+"used",
+".storybook/main.ts"
+],
+"TEDI-Design-System_react|package.json|eslint-plugin-jsx-a11y": [
+"open",
+"the settings extend \"next\", which brings its own"
+],
+"TEDI-Design-System_react|package.json|@types/dompurify": [
+"unused",
+"dompurify brings its own types"
+],
+"TEDI-Design-System_react|package.json|jest-environment-jsdom": [
+"used",
+"jest.config.ts asks for jsdom"
+],
+"TEDI-Design-System_react|package.json|@commitlint/cli": [
+"used",
+".husky/commit-msg"
+],
+"TEDI-Design-System_react|package.json|@emotion/styled": [
+"used",
+"@mui/material needs it to run"
+],
+"TEDI-Design-System_react|package.json|tslib": [
+"used",
+"tsconfig.base.json sets importHelpers"
+],
+"TEDI-Design-System_react|package.json|ts-node": [
+"used",
+"Jest reads jest.config.ts with it"
+],
+"TEDI-Design-System_react|package.json|baseline-browser-mapping": [
+"open",
+"named nowhere; often pinned to silence a warning"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-import-resolver-typescript": [
+"used",
+".eslintrc.js, import/resolver: { webpack, typescript }"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-import-resolver-webpack": [
+"used",
+".eslintrc.js, import/resolver: { webpack, typescript }"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-config-airbnb-base": [
+"unused",
+"eslint-config-airbnb brings its own; no setting names this one"
+],
+"bepass-org_oblivion-desktop|package.json|browserslist-config-erb": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-plugin-react-hooks": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-plugin-jest": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-plugin-compat": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-plugin-import": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-config-erb": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|eslint-plugin-react": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|@typescript-eslint/eslint-plugin": [
+"used",
+".eslintrc.js extends erb, which loads it"
+],
+"bepass-org_oblivion-desktop|package.json|electron-devtools-installer": [
+"unused",
+"only in a comment; the maintainers removed it"
+],
+"bepass-org_oblivion-desktop|package.json|electron-debug": [
+"unused",
+"only in a comment; the maintainers removed it"
+],
+"bepass-org_oblivion-desktop|package.json|url-loader": [
+"unused",
+"no rule of webpack names it; the maintainers removed it"
+],
+"bepass-org_oblivion-desktop|package.json|@teamsupercell/typings-for-css-modules-loader": [
+"unused",
+"no rule of webpack names it; the maintainers removed it"
+],
+"bepass-org_oblivion-desktop|package.json|jest-environment-jsdom": [
+"used",
+"the settings of Jest ask for jsdom"
+],
+"bepass-org_oblivion-desktop|package.json|identity-obj-proxy": [
+"used",
+"the settings of Jest in package.json"
+],
+"bepass-org_oblivion-desktop|package.json|@types/jest": [
+"used",
+"src/__tests__/App.test.tsx uses the global functions"
+],
+"bepass-org_oblivion-desktop|package.json|sass": [
+"open",
+"sass-loader is set up, but there is no .scss file"
+],
+"bepass-org_oblivion-desktop|package.json|serve-handler": [
+"used",
+"src/main/main.ts leads to it"
+],
+"bepass-org_oblivion-desktop|package.json|tree-kill": [
+"used",
+"src/main/main.ts leads to it"
+],
+"bepass-org_oblivion-desktop|package.json|regedit": [
+"used",
+"src/main/main.ts leads to it"
+],
+"bepass-org_oblivion-desktop|package.json|webpack-cli": [
+"used",
+"the command webpack needs it"
+],
+"chen86860_easy-complete|packages/api-bindings/package.json|@tsconfig/recommended": [
+"unused",
+"tsconfig.json extends another one"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|semver": [
+"unused",
+"no file of the package imports it"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|@types/semver": [
+"unused",
+"no file of the package imports it"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|@fig/autocomplete-helpers": [
+"unused",
+"no file of the package imports it"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|js-yaml": [
+"unused",
+"no file of the package imports it"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|util": [
+"used",
+"src/utils.ts imports it for the browser, where Node.js has no say"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"chen86860_easy-complete|packages/autocomplete/package.json|tailwindcss": [
+"used",
+"postcss.config.js"
+],
+"chen86860_easy-complete|packages/dashboard/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"chen86860_easy-complete|packages/dashboard/package.json|@radix-ui/react-progress": [
+"files",
+"only progress.tsx, which nothing imports"
+],
+"chen86860_easy-complete|packages/eslint-config/package.json|eslint-plugin-import": [
+"unused",
+"the settings it hands out do not load it"
+],
+"chen86860_easy-complete|packages/eslint-config/package.json|eslint-plugin-jsx-a11y": [
+"unused",
+"the settings it hands out do not load it"
+],
+"chen86860_easy-complete|package.json|tsx": [
+"unused",
+"only packages/api-bindings calls it, which declares it itself"
+],
+"chen86860_easy-complete|packages/shell-parser/package.json|@vitest/coverage-v8": [
+"used",
+"the script \"vitest run --coverage\""
+],
+"chen86860_easy-complete|package.json|@vitest/coverage-v8": [
+"used",
+"the script \"vitest run --coverage\""
+],
+"chen86860_easy-complete|proto/package.json|@bufbuild/protoc-gen-es": [
+"used",
+"buf.gen.yaml"
+],
+"chen86860_easy-complete|extensions/vscode/package.json|typescript": [
+"open",
+"a jsconfig.json, but no script"
+],
+"chen86860_easy-complete|tests/figterm/package.json|eslint-plugin-jest": [
+"used",
+".eslintrc.js"
+],
+"chen86860_easy-complete|tests/figterm/package.json|eslint-plugin-import": [
+"used",
+".eslintrc.js"
+],
+"chen86860_easy-complete|tests/figterm/package.json|long": [
+"open",
+"code that a script makes from .proto files may import it"
+],
+"chen86860_easy-complete|tests/figterm/package.json|protobufjs": [
+"open",
+"code that a script makes from .proto files may import it"
+],
+"whyte25_monorepo-starter|packages/ui/package.json|zod": [
+"unused",
+"no file of the package imports it"
+],
+"whyte25_monorepo-starter|packages/ui/package.json|vaul": [
+"files",
+"only a component that the package does not export"
+],
+"whyte25_monorepo-starter|packages/ui/package.json|next-themes": [
+"files",
+"only a component that the package does not export"
+],
+"whyte25_monorepo-starter|apps/web/package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"whyte25_monorepo-starter|apps/web/package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"whyte25_monorepo-starter|apps/web/package.json|@types/node": [
+"used",
+"a Next.js project in TypeScript"
+],
+"whyte25_monorepo-starter|apps/web/package.json|@next/eslint-plugin-next": [
+"open",
+"eslint-config-next brings its own"
+],
+"whyte25_monorepo-starter|apps/web/package.json|@workspace/eslint-config": [
+"unused",
+".eslintrc.json extends only next"
+],
+"whyte25_monorepo-starter|packages/provider/package.json|@workspace/eslint-config": [
+"unused",
+"the package has no settings for ESLint and no script"
+],
+"whyte25_monorepo-starter|packages/config/package.json|@workspace/eslint-config": [
+"unused",
+"the package has no settings for ESLint and no script"
+],
+"whyte25_monorepo-starter|apps/admin/package.json|@workspace/lib": [
+"open",
+"next.config.js lists it, no file imports it"
+],
+"whyte25_monorepo-starter|package.json|zod": [
+"used",
+"apps/web imports it and only the root declares it"
+],
+"whyte25_monorepo-starter|packages/config-eslint/package.json|@vercel/style-guide": [
+"used",
+"library.js and next.js"
+],
+"whyte25_monorepo-starter|packages/lib/package.json|typescript": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/lib/package.json|@types/node": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/hooks/package.json|typescript": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/hooks/package.json|@types/node": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/config/package.json|typescript": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/config/package.json|@types/node": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/base-assets/package.json|typescript": [
+"open",
+"a tsconfig.json, but no script"
+],
+"whyte25_monorepo-starter|packages/base-assets/package.json|@types/node": [
+"open",
+"a tsconfig.json, but no script"
+],
+"The24Kings_whoami|package.json|@vitejs/plugin-react": [
+"unused",
+"vite.config.ts loads the plugin of React Router instead"
+],
+"The24Kings_whoami|package.json|markdown-it-link-attributes": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|markdown-it-task-lists": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|markdown-it": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|markdown-it-footnote": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|markdown-it-anchor": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|markdown-it-github-alerts": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|highlight.js": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|react-router-dom": [
+"used",
+"app/root.tsx and app/routes.ts, the entries of React Router, lead to it"
+],
+"The24Kings_whoami|package.json|@types/markdown-it": [
+"used",
+"markdown-it has no types of its own"
+],
+"The24Kings_whoami|package.json|@react-router/node": [
+"used",
+"the server entry that React Router puts in needs it"
+],
+"The24Kings_whoami|package.json|isbot": [
+"used",
+"the server entry that React Router puts in needs it"
+],
+"ChalidNL_todoless|package.json|@testing-library/jest-dom": [
+"used",
+"src/test-setup.ts, which vitest.config.ts names"
+],
+"ChalidNL_todoless|package.json|zod": [
+"used",
+"src/mcp/cli.ts, which Dockerfile.mcp starts"
+],
+"ChalidNL_todoless|package.json|@modelcontextprotocol/sdk": [
+"used",
+"src/mcp/cli.ts, which Dockerfile.mcp starts"
+],
+"ChalidNL_todoless|package.json|tailwind-merge": [
+"used",
+"the components of the pages lead to it"
+],
+"ChalidNL_todoless|package.json|clsx": [
+"used",
+"the components of the pages lead to it"
+],
+"ChalidNL_todoless|package.json|globals": [
+"unused",
+"vitest.config.ts has a setting of this name, eslint.config.mjs does not import the package"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@vitest/expect": [
+"unused",
+"stands nowhere but in package.json"
+],
+"ai-architect-eng_next-js-dashboard|package.json|jiti": [
+"unused",
+"eslint.config.mjs does not need it; the maintainers removed it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|eslint-plugin-simple-import-sort": [
+"unused",
+"eslint.config.mjs does not load it; the maintainers removed it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"ai-architect-eng_next-js-dashboard|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"ai-architect-eng_next-js-dashboard|package.json|cssnano": [
+"used",
+"postcss.config.js"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@percy/playwright": [
+"used",
+"a test or the setup file of the tests imports it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|vitest-fail-on-console": [
+"used",
+"a test or the setup file of the tests imports it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@testing-library/jest-dom": [
+"used",
+"a test or the setup file of the tests imports it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@semantic-release/git": [
+"used",
+"the CI runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@semantic-release/changelog": [
+"used",
+"the CI runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|semantic-release": [
+"used",
+"the CI runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@percy/cli": [
+"used",
+"the CI runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|lint-staged": [
+"used",
+"a Git hook runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@commitlint/cli": [
+"used",
+"a Git hook runs it"
+],
+"ai-architect-eng_next-js-dashboard|package.json|@vitest/coverage-v8": [
+"used",
+"vitest.config.mts sets up the coverage"
+],
+"ai-architect-eng_next-js-dashboard|package.json|eslint-plugin-format": [
+"used",
+"@antfu/eslint-config loads it for \"react: true\" and \"formatters\""
+],
+"ai-architect-eng_next-js-dashboard|package.json|eslint-plugin-react-refresh": [
+"used",
+"@antfu/eslint-config loads it for \"react: true\" and \"formatters\""
+],
+"ai-architect-eng_next-js-dashboard|package.json|@eslint-react/eslint-plugin": [
+"used",
+"@antfu/eslint-config loads it for \"react: true\" and \"formatters\""
+],
+"ai-architect-eng_next-js-dashboard|package.json|eslint-plugin-react-hooks": [
+"used",
+"@antfu/eslint-config loads it for \"react: true\" and \"formatters\""
+],
+"tonalflex_tonalflex-ui|package.json|sass": [
+"unused",
+"there is no .scss file, and Vite needs no loader"
+],
+"tonalflex_tonalflex-ui|package.json|sass-loader": [
+"unused",
+"there is no .scss file, and Vite needs no loader"
+],
+"tonalflex_tonalflex-ui|package.json|@vue/eslint-config-typescript": [
+"unused",
+"eslint.config.js does not load it"
+],
+"tonalflex_tonalflex-ui|package.json|@vue/eslint-config-prettier": [
+"unused",
+"eslint.config.js does not load it"
+],
+"tonalflex_tonalflex-ui|package.json|@protobuf-ts/plugin": [
+"used",
+"postinstall runs protoc with --ts_out, which calls its command protoc-gen-ts"
+],
+"tonalflex_tonalflex-ui|package.json|@protobuf-ts/runtime": [
+"used",
+"the code that postinstall makes from the .proto files imports it"
+],
+"tonalflex_tonalflex-ui|package.json|ts-protoc-gen": [
+"used",
+"generate-proto.js names its path"
+],
+"tonalflex_tonalflex-ui|package.json|protoc-gen-ts": [
+"open",
+"three packages bring a command of this name"
+],
+"tonalflex_tonalflex-ui|package.json|protoc": [
+"unused",
+"the command comes from @protobuf-ts/protoc; the maintainers removed it"
+],
+"tonalflex_tonalflex-ui|package.json|vite-svg-loader": [
+"unused",
+"vite.config.ts does not load it"
+],
+"tonalflex_tonalflex-ui|package.json|vue-router": [
+"files",
+"src/router is imported by nothing"
+],
+"tonalflex_tonalflex-ui|package.json|@tonalflex/template-plugin": [
+"files",
+"only pluginUI.vue leads to it, which nothing imports"
+],
+"isai7710_isai-portfolio|package.json|prettier": [
+"open",
+"no settings and no script; may be typed by hand"
+],
+"isai7710_isai-portfolio|package.json|remark-gfm": [
+"unused",
+"stands nowhere but in package.json; the maintainers removed it"
+],
+"isai7710_isai-portfolio|package.json|postcss": [
+"used",
+"postcss.config.mjs"
+],
+"TvNa-By-Imigrants_TvNa-Prototype|apps/server/package.json|typescript-eslint": [
+"unused",
+"only packages/eslint-config uses it, which declares it itself"
+],
+"TvNa-By-Imigrants_TvNa-Prototype|apps/client/package.json|better-auth": [
+"unused",
+"only the server uses it; the maintainers removed it"
+],
+"Jukurenmono_HCDC-ITS-Portal|package.json|vercel": [
+"open",
+"a command that people type by hand"
+],
+"Jukurenmono_HCDC-ITS-Portal|package.json|sharp": [
+"open",
+"next/image uses it if it is there"
+],
+"Jukurenmono_HCDC-ITS-Portal|package.json|postcss": [
+"used",
+"postcss.config.mjs"
+],
+"Jukurenmono_HCDC-ITS-Portal|package.json|@types/node": [
+"used",
+"a Next.js project in TypeScript"
+],
+"Jukurenmono_HCDC-ITS-Portal|package.json|@types/react-dom": [
+"used",
+"a Next.js project in TypeScript"
+],
+"ayaanhaider-dev_enarcui-artboard|package.json|@emotion/styled": [
+"unused",
+"only @mui/material wants it, which nothing imports; the maintainers removed it"
+],
+"ayaanhaider-dev_enarcui-artboard|package.json|@emotion/react": [
+"unused",
+"only @mui/material wants it, which nothing imports; the maintainers removed it"
+],
+"ayaanhaider-dev_enarcui-artboard|package.json|postcss-modules": [
+"unused",
+"rollup-plugin-postcss brings its own"
+],
+"ayaanhaider-dev_enarcui-artboard|package.json|tslib": [
+"used",
+"@rollup/plugin-typescript needs it"
+],
+"Rahmanhusain_spendly|package.json|@testing-library/jest-dom": [
+"unused",
+"there are no tests"
+],
+"Rahmanhusain_spendly|package.json|jest-environment-jsdom": [
+"unused",
+"no setting asks for it, and there are no tests"
+],
+"Rahmanhusain_spendly|package.json|redis": [
+"unused",
+"only the address of a server; no file imports the package"
+],
+"Rahmanhusain_spendly|package.json|@react-email/render": [
+"open",
+"resend can use it, but the maintainers removed it"
+],
+"Rahmanhusain_spendly|package.json|@types/react-dom": [
+"used",
+"a Next.js project in TypeScript"
+],
+"Rahmanhusain_spendly|package.json|@types/jest": [
+"open",
+"types without an import, and no tests"
+],
+"Rahmanhusain_spendly|package.json|sharp": [
+"open",
+"next/image uses it if it is there"
+],
+"devshahid_money-mind-client|package.json|postcss": [
+"unused",
+"no settings for PostCSS; the maintainers removed it"
+],
+"devshahid_money-mind-client|package.json|@types/xlsx": [
+"unused",
+"xlsx brings its own types"
+],
+"devshahid_money-mind-client|package.json|@emotion/styled": [
+"used",
+"@mui/material needs it to run"
+],
+"codekesh_ArtGalleryFrontend|package.json|@testing-library/jest-dom": [
+"unused",
+"there are no tests"
+],
+"codekesh_ArtGalleryFrontend|package.json|@babel/plugin-transform-class-properties": [
+"unused",
+"react-scripts brings its own settings, and no file names it"
+],
+"bips241_quyyl|package.json|postcss": [
+"used",
+"postcss.config.mjs"
+],
+"bips241_quyyl|package.json|@types/node": [
+"open",
+"a tsconfig.json, but no TypeScript file"
+],
+"bips241_quyyl|package.json|typescript": [
+"open",
+"a tsconfig.json, but no TypeScript file"
+],
+"fleurspirituelles_orange-cat-studies|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"fleurspirituelles_orange-cat-studies|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"fleurspirituelles_orange-cat-studies|package.json|tailwindcss": [
+"used",
+"postcss.config.js"
+],
+"fleurspirituelles_orange-cat-studies|package.json|@types/pdfjs-dist": [
+"unused",
+"only a declaration of types names it; the maintainers removed it"
+],
+"fleurspirituelles_orange-cat-studies|package.json|pdfjs-dist": [
+"unused",
+"only a declaration of types names it; the maintainers removed it"
+],
+"fleurspirituelles_orange-cat-studies|package.json|firebase-admin": [
+"files",
+"only firebaseAdmin.js, which nothing imports"
+],
+"MauroDruwel_TunnelDashDesktop|package.json|@tauri-apps/plugin-http": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"MauroDruwel_TunnelDashDesktop|package.json|@tauri-apps/plugin-opener": [
+"unused",
+"only the Rust side uses the plugin; nothing imports its JavaScript package"
+],
+"Klaster1_timer-5|package.json|prettier": [
+"open",
+"settings, but no script"
+],
+"Klaster1_timer-5|package.json|prettier-plugin-organize-imports": [
+"unused",
+".prettierrc does not name it, and Prettier 3 finds no plugins by itself"
+],
+"Klaster1_timer-5|package.json|angular-cli-ghpages": [
+"used",
+"angular.json"
+],
+"Klaster1_timer-5|package.json|angular-testcafe": [
+"used",
+"angular.json"
+],
+"Klaster1_timer-5|package.json|@angular-devkit/build-angular": [
+"used",
+"angular.json"
+],
+"Klaster1_timer-5|package.json|@angular/compiler-cli": [
+"used",
+"the build of Angular needs it"
+],
+"Klaster1_timer-5|package.json|@angular/compiler": [
+"used",
+"the build of Angular needs it"
+],
+"Klaster1_timer-5|package.json|typescript": [
+"used",
+"the build of Angular needs it"
+],
+"Klaster1_timer-5|package.json|tmp-promise": [
+"used",
+"e2e/fixtures/tasks.ts"
+],
+"Klaster1_timer-5|package.json|tslib": [
+"used",
+"tsconfig.json sets importHelpers"
+],
+"Klaster1_timer-5|package.json|@angular/language-service": [
+"open",
+"for editors"
+],
+"aykoooo_nabla-type|package.json|d3-contour": [
+"unused",
+"only a declaration of types names it; the maintainers removed it"
+],
+"aykoooo_nabla-type|package.json|@types/offscreencanvas": [
+"open",
+"types without an import"
+],
+"Steellgold_website|package.json|prisma": [
+"unused",
+"there is no schema; only the word in a list"
+],
+"Steellgold_website|package.json|postcss": [
+"used",
+"postcss.config.mjs"
+],
+"Steellgold_website|package.json|@types/node": [
+"used",
+"a Next.js project in TypeScript"
+],
+"cs0787_vibeX|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"cs0787_vibeX|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"cs0787_vibeX|package.json|tailwindcss": [
+"used",
+"postcss.config.js"
+],
+"cs0787_vibeX|package.json|lucide-react": [
+"unused",
+"only in a comment"
+],
+"hackerzhuli_unity-code|package.json|@typescript-eslint/parser": [
+"unused",
+"eslint.config.mjs loads typescript-eslint, which brings its own"
+],
+"hackerzhuli_unity-code|package.json|@typescript-eslint/eslint-plugin": [
+"unused",
+"eslint.config.mjs loads typescript-eslint, which brings its own"
+],
+"hackerzhuli_unity-code|package.json|@types/mocha": [
+"used",
+"the tests use the global functions"
+],
+"HillebrandGori-eShipping_HillebrandGoriEshippin-wc|package.json|clsx": [
+"used",
+"the entries that the scripts name lead to it"
+],
+"HillebrandGori-eShipping_HillebrandGoriEshippin-wc|package.json|dayjs": [
+"used",
+"the entries that the scripts name lead to it"
+],
+"DivorcedLance_molecular-dynamics-simulation|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"DivorcedLance_molecular-dynamics-simulation|package.json|autoprefixer": [
+"used",
+"postcss.config.js"
+],
+"DivorcedLance_molecular-dynamics-simulation|package.json|tailwindcss": [
+"used",
+"postcss.config.js"
+],
+"DivorcedLance_molecular-dynamics-simulation|package.json|molecular-dynamics-simulation": [
+"unused",
+"the project itself; no file imports it"
+],
+"doars_staark|performance/package.json|snabbdom": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|@doars/staark": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|incremental-dom": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|hyperapp": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|superfine": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|mithril": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|performance/package.json|@doars/staark-patch": [
+"used",
+"config.bundle.js names the files that import it"
+],
+"doars_staark|packages/roupn/package.json|@doars/staark": [
+"used",
+"an example imports it"
+],
+"victorolayemi_strapi-plugin-google-analytics-dashboard|package.json|prettier": [
+"open",
+"settings, but no script"
+],
+"victorolayemi_strapi-plugin-google-analytics-dashboard|package.json|@types/react-dom": [
+"open",
+"types without an import"
+],
+"habibshaban_singa-genre-explorer|package.json|vue-router": [
+"unused",
+"Nuxt brings its own; the maintainers removed it"
+],
+"habibshaban_singa-genre-explorer|package.json|vue": [
+"used",
+"the .vue files"
+],
+"habibshaban_singa-genre-explorer|package.json|vue-tsc": [
+"open",
+"\"nuxt typecheck\" uses it, typed by hand"
+],
+"yabigdd-9_WEBSITE-AUDITOR|package.json|odiff-bin": [
+"used",
+"pipeline_stages.py runs its command odiff"
+],
+"yabigdd-9_WEBSITE-AUDITOR|package.json|gh": [
+"unused",
+"the CI means the program of GitHub, not this package; the maintainers removed it"
+],
+"yaseakturk_ai-governance-portal|package.json|postcss": [
+"used",
+"postcss.config.mjs"
+],
+"yaseakturk_ai-governance-portal|package.json|@types/node": [
+"used",
+"a Next.js project in TypeScript"
+],
+"yaseakturk_ai-governance-portal|package.json|@types/react-dom": [
+"used",
+"a Next.js project in TypeScript"
+],
+"yaseakturk_ai-governance-portal|package.json|typescript": [
+"used",
+"a Next.js project in TypeScript"
+],
+"Darthseid_box-art-creator|package.json|html-to-image": [
+"unused",
+"the page loads it from a CDN"
+],
+"TMTecnologia_afiado|package.json|posthog-node": [
+"files",
+"only src/lib/posthog.ts, which nothing imports"
+],
+"TMTecnologia_afiado|package.json|postcss": [
+"used",
+"postcss.config.js"
+],
+"TMTecnologia_afiado|package.json|@types/node": [
+"used",
+"a Next.js project in TypeScript"
+],
+"TMTecnologia_afiado|package.json|@types/react-dom": [
+"used",
+"a Next.js project in TypeScript"
+],
+"iprog-project-app_Wheat|package.json|react-native-web": [
+"used",
+"the script \"expo start --web\" needs it"
+],
+"iprog-project-app_Wheat|package.json|react-dom": [
+"used",
+"the script \"expo start --web\" needs it"
+],
+"iprog-project-app_Wheat|package.json|typescript": [
+"used",
+"an Expo project in TypeScript"
+],
+"iprog-project-app_Wheat|package.json|expo-system-ui": [
+"used",
+"\"userInterfaceStyle\" in app.json needs it"
+],
+"SayMOSA_domino-platform|package.json|@vercel/node": [
+"open",
+"Vercel runs api/index.ts with it"
+],
+"yargs_cliui|package.json|@types/node": [
+"open",
+"types without an import"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-0": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-1": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-2": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-3": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-4": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-5": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|test/fixtures/fake-modules/package.json|@e18e/fake-6": [
+"open",
+"made-up packages in the data of a test"
+],
+"e18e_cli|package.json|pkg-pr-new": [
+"used",
+"the CI runs it"
+]
+}

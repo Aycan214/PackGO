@@ -22,4 +22,7 @@ The first version.
 - `packgo why` for one package.
 - Terminal, HTML, JSON, SARIF, Markdown, JUnit, GitLab and GitHub reports, a
   badge, a baseline, and English and Turkish throughout.
-- A GitHub Action.
+- A GitHub Action. While there is no release, it builds PackGO from its source.
+- A comparison with nine other tools, with the scripts that repeat it, in
+  [`benchmarks/`](benchmarks/README.md), and a neglected project to try PackGO on in
+  `examples/weak-shop`.

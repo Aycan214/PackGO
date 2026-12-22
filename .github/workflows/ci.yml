@@ -87,7 +87,7 @@ jobs:
         run: |
           cp -r testdata/weak "$RUNNER_TEMP/weak"
           ./packgo fix "$RUNNER_TEMP/weak" --write
-          ! grep -q left-pad "$RUNNER_TEMP/weak/package.json" "$RUNNER_TEMP/weak/package-lock.json"
+          if grep -q left-pad "$RUNNER_TEMP/weak/package.json" "$RUNNER_TEMP/weak/package-lock.json"; then exit 1; fi
           (cd "$RUNNER_TEMP/weak" && npm ci --ignore-scripts)
           ./packgo undo "$RUNNER_TEMP/weak"
           diff testdata/weak/package.json "$RUNNER_TEMP/weak/package.json"
@@ -118,6 +118,16 @@ jobs:
           path: testdata/broken
           fail-on: none
           binary: ${{ runner.temp }}/packgo-test
+          comment: "false"
+          upload-sarif: "false"
+
+      # Without a release the action builds its own source.
+      - uses: ./
+        with:
+          path: testdata/weak
+          args: --offline
+          fail-on: none
+          version: source
           comment: "false"
           upload-sarif: "false"
 

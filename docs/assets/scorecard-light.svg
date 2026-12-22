@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="548" viewBox="0 0 760 548" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+<title id="t">PackGO against the tools made for each job</title>
+<desc id="d">Known vulnerabilities found: PackGO 99.9%, osv-scanner: 100% · Grype: 99.4% · Trivy: 99.0%; Right when it says “unused”: PackGO 98%, fallow: 90% · Knip: 65% · depcheck: 60%; Unused packages found: PackGO 120, depcheck: 157 · Knip: 153 · fallow: 137; Malicious versions caught: PackGO 200, osv-scanner: 200 · npm audit: 149 · Trivy: 2; Time per lock file: PackGO 4.0 s, Trivy: 0.7 s · Grype: 4.4 s · osv-scanner: 5.5 s; Outdated packages found: PackGO 99.2%, npm outdated: 99.8% · npm-check-updates: 98.8%</desc>
+<rect width="760" height="548" rx="10" fill="#ffffff"/>
+<text x="24.0" y="40.0" font-size="21" font-weight="700" fill="#191919" text-anchor="start">PackGO against the tools made for each job</text>
+<text x="24.0" y="64.0" font-size="13.5" font-weight="400" fill="#5c5c5c" text-anchor="start">Real open-source projects, same machine, December 2026.</text>
+<rect x="24.0" y="92" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="40.0" y="119.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Known vulnerabilities found</text>
+<text x="40.0" y="137.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">1,769 in 32 projects picked after our last fix</text>
+<rect x="40.0" y="156" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="52.0" y="184.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">99.9%<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="40.0" y="207.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">osv-scanner: 100% · Grype: 99.4% · Trivy: 99.0%</text>
+<rect x="249.8" y="160" width="107.2" height="24" rx="12" fill="#ececec"/>
+<text x="303.4" y="176.5" font-size="12.5" font-weight="700" fill="#4d4d4d" text-anchor="middle">close second</text>
+<rect x="387.0" y="92" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="403.0" y="119.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Right when it says “unused”</text>
+<text x="403.0" y="137.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">46 projects it had never seen, first run</text>
+<rect x="403.0" y="156" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="415.0" y="184.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">98%<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="403.0" y="207.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">fallow: 90% · Knip: 65% · depcheck: 60%</text>
+<rect x="619.9" y="160" width="100.1" height="24" rx="12" fill="#e3f4e5"/>
+<text x="669.9" y="176.5" font-size="12.5" font-weight="700" fill="#006c10" text-anchor="middle">✓ best of 4</text>
+<rect x="24.0" y="234" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="40.0" y="261.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Unused packages found</text>
+<text x="40.0" y="279.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">of 158 that the maintainers removed</text>
+<rect x="40.0" y="298" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="52.0" y="326.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">120<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="40.0" y="349.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">depcheck: 157 · Knip: 153 · fallow: 137</text>
+<rect x="221.4" y="302" width="135.6" height="24" rx="12" fill="#ececec"/>
+<text x="289.2" y="318.5" font-size="12.5" font-weight="700" fill="#4d4d4d" text-anchor="middle">others find more</text>
+<rect x="387.0" y="234" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="403.0" y="261.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Malicious versions caught</text>
+<text x="403.0" y="279.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">200 from the OpenSSF list, 100 harmless ones</text>
+<rect x="403.0" y="298" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="415.0" y="326.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">200<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="403.0" y="349.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">osv-scanner: 200 · npm audit: 149 · Trivy: 2</text>
+<rect x="541.8" y="302" width="178.2" height="24" rx="12" fill="#e3f4e5"/>
+<text x="630.9" y="318.5" font-size="12.5" font-weight="700" fill="#006c10" text-anchor="middle">✓ best, with one other</text>
+<rect x="24.0" y="376" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="40.0" y="403.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Time per lock file</text>
+<text x="40.0" y="421.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">vulnerabilities only, first run, median</text>
+<rect x="40.0" y="440" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="52.0" y="468.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">4.0 s<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="40.0" y="491.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">Trivy: 0.7 s · Grype: 4.4 s · osv-scanner: 5.5 s</text>
+<rect x="228.5" y="444" width="128.5" height="24" rx="12" fill="#ececec"/>
+<text x="292.8" y="460.5" font-size="12.5" font-weight="700" fill="#4d4d4d" text-anchor="middle">Trivy is faster</text>
+<rect x="387.0" y="376" width="349.0" height="128" rx="10" fill="#f6f8fa" stroke="#e3e6ea"/>
+<text x="403.0" y="403.0" font-size="14" font-weight="600" fill="#191919" text-anchor="start">Outdated packages found</text>
+<text x="403.0" y="421.0" font-size="11.5" font-weight="400" fill="#5c5c5c" text-anchor="start">1,019 in 38 projects that we tuned on</text>
+<rect x="403.0" y="440" width="4" height="30" rx="2" fill="#257de0"/>
+<text x="415.0" y="468.0" font-size="34" font-weight="650" fill="#191919" text-anchor="start">99.2%<tspan font-size="13" font-weight="600" fill="#5c5c5c" dx="8">PackGO</tspan></text>
+<text x="403.0" y="491.0" font-size="12.5" font-weight="400" fill="#5c5c5c" text-anchor="start">npm outdated: 99.8% · npm-check-updates: 98.8%</text>
+<rect x="584.4" y="444" width="135.6" height="24" rx="12" fill="#ececec"/>
+<text x="652.2" y="460.5" font-size="12.5" font-weight="700" fill="#4d4d4d" text-anchor="middle">npm finds 6 more</text>
+<text x="24.0" y="530.0" font-size="12" font-weight="400" fill="#5c5c5c" text-anchor="start">Every number, the method and where the other tools are better: benchmarks/README.md</text>
+</svg>

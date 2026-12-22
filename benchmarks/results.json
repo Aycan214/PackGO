@@ -1,0 +1,29 @@
+{
+  "tool": "PackGO",
+  "scorecard": {
+    "title": "PackGO against the tools made for each job",
+    "subtitle": "Real open-source projects, same machine, December 2026.",
+    "tiles": [
+      {"label": "Known vulnerabilities found", "sub": "1,769 in 32 projects picked after our last fix", "value": "99.9%",
+       "others": "osv-scanner: 100% · Grype: 99.4% · Trivy: 99.0%", "badge": "close second"},
+      {"label": "Right when it says “unused”", "sub": "46 projects it had never seen, first run", "value": "98%",
+       "others": "fallow: 90% · Knip: 65% · depcheck: 60%", "badge": "best of 4", "better": true},
+      {"label": "Unused packages found", "sub": "of 158 that the maintainers removed", "value": "120",
+       "others": "depcheck: 157 · Knip: 153 · fallow: 137", "badge": "others find more"},
+      {"label": "Malicious versions caught", "sub": "200 from the OpenSSF list, 100 harmless ones", "value": "200",
+       "others": "osv-scanner: 200 · npm audit: 149 · Trivy: 2", "badge": "best, with one other", "better": true},
+      {"label": "Time per lock file", "sub": "vulnerabilities only, first run, median", "value": "4.0 s",
+       "others": "Trivy: 0.7 s · Grype: 4.4 s · osv-scanner: 5.5 s", "badge": "Trivy is faster"},
+      {"label": "Outdated packages found", "sub": "1,019 in 38 projects that we tuned on", "value": "99.2%",
+       "others": "npm outdated: 99.8% · npm-check-updates: 98.8%", "badge": "npm finds 6 more"}
+    ]
+  },
+  "charts": {
+    "unused": {
+      "title": "When a tool calls a package unused, how often is it right?",
+      "subtitle": "46 projects that PackGO had never seen. Each answer was checked in the project's code.",
+      "format": "{:.0f}%", "max": 100,
+      "rows": [["PackGO", 98], ["fallow", 90], ["Knip", 65], ["depcheck", 60]]
+    }
+  }
+}

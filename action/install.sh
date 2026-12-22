@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Puts the packgo release binary for this runner on the PATH, after checking
-# it against the release's checksums.txt.
+# Puts the PackGO release binary for this runner on the PATH, after checking
+# it against the release's checksums.txt. Without a release, or with version
+# "source", it builds the source that came with this action.
 set -euo pipefail
 
 dir="$RUNNER_TEMP/packgo-bin"
@@ -8,26 +9,32 @@ mkdir -p "$dir"
 exe=packgo
 [ "${RUNNER_OS:-}" = Windows ] && exe=packgo.exe
 
+version="${INPUT_VERSION:-}"
+if [ -z "$version" ] && [[ "${ACTION_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  version="$ACTION_REF"
+fi
+if [ -z "${INPUT_BINARY:-}" ] && { [ -z "$version" ] || [ "$version" = latest ]; }; then
+  version=$(gh release view --repo Aycan214/packgo --json tagName --jq .tagName 2>/dev/null) || version=source
+fi
+
 if [ -n "${INPUT_BINARY:-}" ]; then
   cp "$INPUT_BINARY" "$dir/$exe"
+elif [ "$version" = source ]; then
+  # Every runner of GitHub has Go, and Go fetches the version that go.mod asks
+  # for by itself.
+  command -v go >/dev/null 2>&1 || { echo "::error::There is no release of PackGO yet. Add actions/setup-go before this step, so it can be built."; exit 1; }
+  (cd "$GITHUB_ACTION_PATH" && CGO_ENABLED=0 go build -trimpath -o "$dir/$exe" .)
 else
-  version="${INPUT_VERSION:-}"
-  if [ -z "$version" ] && [[ "${ACTION_REF:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    version="$ACTION_REF"
-  fi
-  if [ -z "$version" ] || [ "$version" = latest ]; then
-    version=$(gh release view --repo Aycan214/packgo --json tagName --jq .tagName)
-  fi
   case "${RUNNER_OS:-Linux}" in
     Linux) os=linux ;;
     macOS) os=darwin ;;
     Windows) os=windows ;;
-    *) echo "::error::packgo has no build for $RUNNER_OS"; exit 1 ;;
+    *) echo "::error::PackGO has no build for $RUNNER_OS"; exit 1 ;;
   esac
   case "${RUNNER_ARCH:-X64}" in
     X64) arch=amd64 ;;
     ARM64) arch=arm64 ;;
-    *) echo "::error::packgo has no build for $RUNNER_ARCH"; exit 1 ;;
+    *) echo "::error::PackGO has no build for $RUNNER_ARCH"; exit 1 ;;
   esac
   ext=tar.gz
   [ "$os" = windows ] && ext=zip
