@@ -218,3 +218,43 @@ func TestSameQuestionOnce(t *testing.T) {
 		t.Errorf("%d requests, %v", n.Load(), err)
 	}
 }
+
+// A service that says it has too much to do gets a rest from all questions,
+// not only from the one it refused.
+func TestBacksOff(t *testing.T) {
+	var early atomic.Int32
+	var refused atomic.Int64
+	c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		if refused.CompareAndSwap(0, time.Now().UnixNano()) {
+			return 429, "", nil
+		}
+		time.Sleep(time.Millisecond)
+		if at := refused.Load(); time.Now().UnixNano()-at < int64(60*time.Millisecond) {
+			early.Add(1)
+		}
+		return 200, "{}", nil
+	})})
+	c.pause = 100 * time.Millisecond
+	if _, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/first", Patience: time.Second}); err != nil {
+		t.Fatal(err)
+	}
+	refused.Store(0)
+	go func() { _, _ = c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/refused"}) }()
+	for refused.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(5 * time.Millisecond) // until the answer has been read
+	if err := Each(t.Context(), 50, func(i int) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/" + strconv.Itoa(i)})
+		return err
+	}); err != nil {
+		t.Error(err)
+	}
+	if n := early.Load(); n > 0 {
+		t.Errorf("%d questions while the service wanted to be left alone", n)
+	}
+	began := time.Now()
+	if _, err := c.Do(t.Context(), Request{URL: "https://api.deps.dev/x"}); err != nil || time.Since(began) > 50*time.Millisecond {
+		t.Error("another service had to wait as well")
+	}
+}

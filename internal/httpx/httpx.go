@@ -71,6 +71,8 @@ type Client struct {
 	// failed counts the requests to a host that failed in a row. A service
 	// that can't be reached is not worth waiting for a thousand times.
 	failed map[string]int
+	// quiet is until when a host wants to be left alone.
+	quiet map[string]time.Time
 	// again counts the questions that were put a second time, by host.
 	again map[string]int
 	// open are the questions that wait for an answer, by cache key.
@@ -96,15 +98,15 @@ type Options struct {
 	Transport http.RoundTripper
 }
 
-const parallel = 64
+const parallel = 128
 
 // atOnce limits the open requests to one service. The npm registry serves
-// every install in the world, and package managers ask it as much at once.
+// every install in the world, and some package managers ask it more at once.
 func atOnce(host string) int {
 	if host == "registry.npmjs.org" {
 		return parallel
 	}
-	return parallel / 2
+	return parallel / 4
 }
 
 // New creates a client.
@@ -131,7 +133,7 @@ func New(o Options) *Client {
 		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, open: map[string]*question{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, quiet: map[string]time.Time{}, open: map[string]*question{}}
 	for host := range hosts {
 		c.slots[host] = make(chan struct{}, atOnce(host))
 	}
@@ -307,6 +309,9 @@ func (c *Client) GetJSON(ctx context.Context, r Request, out any) error {
 func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 	const tries = 4
 	for try := 1; ; try++ {
+		if err := c.rest(ctx, r.URL); err != nil {
+			return nil, err
+		}
 		data, wait, err := c.hurry(ctx, r)
 		if err == nil || errors.Is(err, ErrNotFound) || wait < 0 || try == tries {
 			return data, err
@@ -314,11 +319,51 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 		if wait == 0 {
 			wait = c.pause << (2 * (try - 1))
 		}
+		wait = min(wait, 20*time.Second)
+		if errors.As(err, new(busy)) {
+			c.leave(r.URL, wait)
+		}
 		select {
-		case <-time.After(min(wait, 20*time.Second)):
+		case <-time.After(wait):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}
+}
+
+// busy is the error of a service that has too much to do.
+type busy struct{ error }
+
+func hostOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return u.Host
+}
+
+// leave keeps all questions from a service for a while.
+func (c *Client) leave(address string, wait time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if until := time.Now().Add(wait); until.After(c.quiet[hostOf(address)]) {
+		c.quiet[hostOf(address)] = until
+	}
+}
+
+// rest waits as long as a service wants to be left alone.
+func (c *Client) rest(ctx context.Context, address string) error {
+	c.mu.Lock()
+	wait := time.Until(c.quiet[hostOf(address)])
+	c.mu.Unlock()
+	if wait <= 0 {
+		return nil
+	}
+	select {
+	case <-time.After(wait):
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -366,7 +411,7 @@ func (c *Client) hurry(ctx context.Context, r Request) ([]byte, time.Duration, e
 				return a.data, a.wait, a.err
 			}
 		case <-late.C:
-			if u, err := url.Parse(r.URL); err == nil && c.mayRepeat(u.Host) {
+			if c.mayRepeat(hostOf(r.URL)) {
 				open++
 				go try()
 			}
@@ -417,7 +462,10 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 		return nil, -1, ErrNotFound
 	case s == http.StatusTooManyRequests || s >= 500:
 		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
-		return nil, time.Duration(secs) * time.Second, fmt.Errorf("answered %s", resp.Status)
+		if err = fmt.Errorf("answered %s", resp.Status); s == http.StatusTooManyRequests || s == http.StatusServiceUnavailable {
+			err = busy{err}
+		}
+		return nil, time.Duration(secs) * time.Second, err
 	default:
 		return nil, -1, fmt.Errorf("answered %s", resp.Status)
 	}
