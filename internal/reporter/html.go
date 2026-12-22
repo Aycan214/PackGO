@@ -19,7 +19,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"t":          i18n.T,
 	"tf":         i18n.Tf,
 	"why":        AcceptedWhy,
-	"reviewNote": func() string { return i18n.T(reviewNote) },
+	"reviewNote": func() string { return i18n.T(ReviewNote) },
 	"decision":   decisionLabel,
 	"join":       strings.Join,
 	"percent":    func(p float64) string { return strconv.FormatFloat(100*p, 'f', 1, 64) + "%" },

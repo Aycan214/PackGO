@@ -139,7 +139,7 @@ func mdFindings(b *strings.Builder, rep *scanner.Report) {
 		fmt.Fprintf(b, "\n%s\n", i18n.Tf("… and %d less severe finding(s) in the full report", n))
 	}
 	if rep.ToVerify() > 0 {
-		b.WriteString("\n> ⚠️ " + i18n.T(reviewNote) + "\n")
+		b.WriteString("\n> ⚠️ " + i18n.T(ReviewNote) + "\n")
 	}
 	b.WriteString("\n")
 	for _, f := range list[:min(len(list), 30)] {

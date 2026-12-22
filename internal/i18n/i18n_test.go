@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Aycan214/packgo/internal/analyze"
+	"github.com/Aycan214/packgo/internal/audit"
 	"github.com/Aycan214/packgo/internal/i18n"
 	"github.com/Aycan214/packgo/internal/reporter"
 	"github.com/Aycan214/packgo/internal/scanner"
@@ -21,16 +21,44 @@ import (
 
 var (
 	templateText = regexp.MustCompile(`\{\{tf? "([^"]+)"`)
-	verb         = regexp.MustCompile(`%[-+# 0-9.]*[a-zA-Z%]`)
+	verb         = regexp.MustCompile(`%(?:\[(\d+)\])?([-+# 0-9.]*[a-zA-Z%])`)
 )
+
+// verbs lists the verbs of a format in the order of its values. A translation
+// may name them in another order, like %[2]s.
+func verbs(format string) []string {
+	out, next := map[int]string{}, 1
+	for _, m := range verb.FindAllStringSubmatch(format, -1) {
+		if m[1] != "" {
+			next, _ = strconv.Atoi(m[1])
+		}
+		out[next] = m[2]
+		next++
+	}
+	list := make([]string, len(out))
+	for i, v := range out {
+		if i > len(list) {
+			return []string{format}
+		}
+		list[i-1] = v
+	}
+	return list
+}
 
 // uiTexts collects every text the program passes to i18n, plus those it
 // looks up through a variable.
 func uiTexts(t *testing.T) []string {
 	t.Helper()
-	out := []string{reporter.Disclaimer, "default", "entered by hand", "password", "small", "large", "huge",
-		"stablgo could not see the whole picture here (for example the table's size). Check it by hand first; don't hand it to an agent to fix blindly.",
-		"No issues found.", "No issues found in what was checked."}
+	out := []string{reporter.Disclaimer, reporter.ReviewNote}
+	literal := func(e ast.Expr) {
+		if lit, ok := e.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			s, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, s)
+		}
+	}
 	for _, s := range scanner.AllSeverities {
 		out = append(out, s.String(), strings.ToUpper(s.String()))
 	}
@@ -47,29 +75,31 @@ func uiTexts(t *testing.T) []string {
 			return err
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
-			call, ok := n.(*ast.CallExpr)
-			if !ok || len(call.Args) == 0 {
-				return true
-			}
-			sel, ok := call.Fun.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			pkg, _ := sel.X.(*ast.Ident)
-			text := call.Args[0]
-			switch {
-			case pkg != nil && pkg.Name == "i18n" && (sel.Sel.Name == "T" || sel.Sel.Name == "Tf"):
-			case sel.Sel.Name == "note" && len(call.Args) > 1: // ignore.File.note translates its format
-				text = call.Args[1]
-			default:
-				return true
-			}
-			if lit, ok := text.(*ast.BasicLit); ok {
-				s, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					t.Fatal(err)
+			switch n := n.(type) {
+			case *ast.CallExpr:
+				if len(n.Args) == 0 {
+					return true
 				}
-				out = append(out, s)
+				if name, ok := n.Fun.(*ast.Ident); ok && name.Name == "set" && len(n.Args) > 1 && file.Name.Name == "usage" {
+					literal(n.Args[1]) // the reason of a verdict
+				}
+				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "T" || sel.Sel.Name == "Tf") {
+					if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "i18n" {
+						literal(n.Args[0])
+					}
+				}
+			case *ast.AssignStmt: // texts that a report translates later
+				for i, l := range n.Lhs {
+					if sel, ok := l.(*ast.SelectorExpr); ok && len(n.Rhs) == len(n.Lhs) && slices.Contains([]string{"Problem", "Fix", "Unsure"}, sel.Sel.Name) {
+						literal(n.Rhs[i])
+					}
+				}
+			case *ast.ValueSpec:
+				for i, name := range n.Names {
+					if strings.HasPrefix(name.Name, "Why") && i < len(n.Values) {
+						literal(n.Values[i])
+					}
+				}
 			}
 			return true
 		})
@@ -98,7 +128,7 @@ func TestTurkishIsComplete(t *testing.T) {
 			t.Errorf("ui.json has no Turkish for %q", s)
 			continue
 		}
-		if a, b := verb.FindAllString(s, -1), verb.FindAllString(tr, -1); !slices.Equal(a, b) {
+		if a, b := verbs(s), verbs(tr); !slices.Equal(a, b) {
 			t.Errorf("%q has verbs %v, its translation %v", s, a, b)
 		}
 	}
@@ -107,7 +137,7 @@ func TestTurkishIsComplete(t *testing.T) {
 			t.Errorf("ui.json translates %q, which the program no longer uses", s)
 		}
 	}
-	for _, r := range analyze.Rules() {
+	for _, r := range audit.Rules() {
 		if tr := rules[r.ID]; tr.Title == "" || tr.Description == "" || tr.Remediation == "" {
 			t.Errorf("rule %s is not fully translated", r.ID)
 		}

@@ -25,8 +25,8 @@ type TerminalOptions struct {
 // Disclaimer is printed under every report.
 const Disclaimer = "PackGO reads manifests, lock files, source code and public databases. It does not run your code, and a package nobody has reported yet can still be harmful."
 
-// reviewNote is shown next to findings that need review.
-const reviewNote = "PackGO could not see the whole picture here. Check it by hand first; don't hand it to an agent to fix blindly."
+// ReviewNote is shown next to findings that need review.
+const ReviewNote = "PackGO could not see the whole picture here. Check it by hand first; don't hand it to an agent to fix blindly."
 
 const (
 	stepsShown       = 8
@@ -200,7 +200,7 @@ func renderFinding(w io.Writer, st theme.Styles, rep *scanner.Report, f scanner.
 			lines = append(lines, st.Muted.Render(i18n.Tf("Severity: %s", strings.Join(f.Priority.Reasons, "; "))))
 		}
 		if f.NeedsReview() {
-			lines = append(lines, st.Warning.Render(i18n.T("Verify first: "))+st.Text.Render(i18n.T(reviewNote)))
+			lines = append(lines, st.Warning.Render(i18n.T("Verify first: "))+st.Text.Render(i18n.T(ReviewNote)))
 		}
 		lines = append(lines, st.Success.Render(i18n.T("Fix: "))+st.Text.Render(f.Remediation))
 		if f.Fix != nil && f.Fix.Command != "" {

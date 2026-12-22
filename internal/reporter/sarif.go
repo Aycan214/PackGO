@@ -154,7 +154,7 @@ func RenderSARIF(rep *scanner.Report) ([]byte, error) {
 		if f.NeedsReview() {
 			// Unverified: a note, so code scanning doesn't block on it.
 			level = "note"
-			msg += ". " + i18n.T(reviewNote)
+			msg += ". " + i18n.T(ReviewNote)
 		}
 		if security(f.Category) {
 			props["security-severity"] = f.Severity.SecurityScore()

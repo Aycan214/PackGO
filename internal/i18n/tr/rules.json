@@ -1,1 +1,184 @@
-{}
+{
+  "rules": {
+    "malware.known": {
+      "title": "Bilinen zararlı paket",
+      "description": "OpenSSF'in zararlı paketler listesinde bu sürümün adı var. Böyle paketler parolaları, erişim anahtarlarını ve cüzdanları çalar, çoğu bunu daha kurulurken yapar. Onu kuran her bilgisayar ve CI işi ele geçirilmiş sayılmalıdır.",
+      "remediation": "Paketi kaldırın ve node_modules klasörünü silin. Sonra kurulu olduğu bilgisayarlardaki her parolayı ve anahtarı yenileyin; son oturum açmalara ve yayınlanan sürümlere bakın."
+    },
+    "malware.removed-version": {
+      "title": "Kayıt sunucusunda bu sürüm artık yok",
+      "description": "Kilit dosyası, npm kayıt sunucusundan kaldırılmış bir sürümü kuruyor. Bu, bir sürümün zararlı olduğu anlaşıldığında olur, bazen de yazarı geri çektiğinde. İki durumda da yeni kurulum başarısız olur; önbelleğinde hâlâ bulunan ise geri çekilmiş kodu çalıştırır.",
+      "remediation": "Neden kaldırıldığını öğrenin, var olan bir sürüme geçin ve daha iyisini bilene kadar bunu zararlı sayın."
+    },
+    "malware.unknown-name": {
+      "title": "Herkese açık kayıt sunucusunda böyle bir paket yok",
+      "description": "Proje, npm kayıt sunucusunda olmayan bir paketi istiyor ve onun için özel bir sunucu ayarlanmamış. Bu adı herkes alabilir ve kodunu bir sonraki kurulumunuza sokabilir. Yapay zeka araçlarının uydurduğu adlar ve şirket içi paketlerin adları böyle ele geçirilir.",
+      "remediation": "Adı düzeltin. Şirket içi bir paketse, kapsamını .npmrc içinde kendi sunucunuza bağlayın (@kapsam:registry=https://...) ve .packgo.yml içinde private altına yazın."
+    },
+    "vuln.exploited": {
+      "title": "Saldırganların kullandığı güvenlik açığı",
+      "description": "ABD kurumu CISA bu açığı, gerçek saldırılarda kullanıldığı için listeliyor. Her şeyden önce bunu düzeltin.",
+      "remediation": "Düzeltilmiş sürüme hemen geçin. Yoksa paketi çıkarın ya da ona giden yolu kapatın."
+    },
+    "vuln.known": {
+      "title": "Bilinen güvenlik açığı",
+      "description": "Yayımlanmış bir duyuru, kurulu sürümdeki bir güvenlik sorununu anlatıyor.",
+      "remediation": "Düzeltilmiş sürüme geçin."
+    },
+    "vuln.go-version": {
+      "title": "Açıkları bilinen Go sürümü",
+      "description": "Bu modülün Go sürümünde, her programın içine giren standart kütüphanede bilinen açıklar var. Daha yeni bir Go yama sürümü bunları kod değişmeden düzeltir.",
+      "remediation": "go.mod içindeki go ya da toolchain satırını, CI ve Dockerfile'lardaki Go sürümünü yükseltin."
+    },
+    "supply.integrity-mismatch": {
+      "title": "Sağlama toplamı kayıt sunucusundakinden farklı",
+      "description": "Kilit dosyasındaki sağlama toplamı, kayıt sunucusunun bu sürüm için verdiği değer değil. Yayımlanmış sürümler asla değişmez; demek ki kilit dosyası elle değiştirildi ya da başka bir sunucuya göre yazıldı. Değiştirilmiş bir kilit dosyası başka bir paketi içeri böyle sokar.",
+      "remediation": "Kurmayın. Kilit dosyasını kimin değiştirdiğine bakın, sonra dosyayı kayıt sunucusundan yeniden yazdırın."
+    },
+    "supply.untrusted-source": {
+      "title": "Paket beklenmeyen bir adresten geliyor",
+      "description": "Kilit dosyası bu paketi, projenin kullandığı kayıt sunucusundan başka bir adresten indiriyor. Kod inceleyenler kilit dosyalarını nadiren okur; bu yüzden projeye gizlice kod sokmanın bilinen bir yoludur.",
+      "remediation": "Adresi kontrol edin. Yanlışsa kaydı silip kilit dosyasını yeniden yazdırın. Kendi kayıt sunucunuzsa .npmrc içinde belirtin."
+    },
+    "supply.provenance-lost": {
+      "title": "Alışılmış köken kanıtı olmayan sürüm",
+      "description": "Önceki sürümleri projenin derleme işi yayımlamıştı ve kayıt sunucusu bunu doğrulayabiliyordu. Bu sürüm elle ya da bir erişim anahtarıyla yayımlanmış. Çalınan anahtarlar tam da bu izi bırakır; örneğin Mart 2026'daki axios saldırısında öyle oldu. Proje yalnızca yayımlama biçimini de değiştirmiş olabilir.",
+      "remediation": "Proje bu sürümü doğrulayana kadar öncekinde kalın ya da nelerin değiştiğini inceleyin."
+    },
+    "supply.similar-name": {
+      "title": "Adı çok bilinen bir paketten bir harf farklı",
+      "description": "Az kullanılan bu paketin adı, çok bilinen bir paketinkinden küçük bir yazım hatası kadar farklı. Saldırganlar böyle adları alır ve yazım hatası yapılmasını bekler.",
+      "remediation": "Bilinen paketi değil, gerçekten bunu istediğinizi kontrol edin. Doğruysa gerekçesiyle birlikte bir ignore kaydı ekleyin."
+    },
+    "supply.fresh-release": {
+      "title": "Yalnızca birkaç gün önce yayımlandı",
+      "description": "Kilit dosyası, yalnızca birkaç günlük sürümleri kuruyor. Zararlı sürümlerin çoğu bu süre içinde bulunup kaldırılır; bekleyenlere ulaşmaz.",
+      "remediation": "Yenisindeki bir düzeltmeye ihtiyacınız yoksa birkaç gün önceki sürümde kalın. Paket yöneticisindeki en düşük sürüm yaşı ayarı bunu sizin yerinize yapar."
+    },
+    "supply.git-dependency": {
+      "title": "Paket Git'ten ya da düz bir adresten geliyor",
+      "description": "Bu paket bir kayıt sunucusundan gelmiyor. Hiçbir servis bilinen açıklarını kontrol etmez, kimse yeni sürümünü duyurmaz ve deponun sahibi onu değiştirebilir ya da silebilir.",
+      "remediation": "Yayımlanmış bir sürümü varsa onu kullanın. Yoksa tam commit değerine sabitleyin ve ara sıra bakın."
+    },
+    "supply.install-scripts": {
+      "title": "Kurulurken kod çalıştıran paketler",
+      "description": "Bu paketler npm install sırasında, sizin yetkilerinizle ve siz daha hiçbir yerini kullanmadan kendi programlarını çalıştırır. Bazıları hazır bir dosyayı indirmek ya da derlemek için buna ihtiyaç duyar. Zararlı paketlerin çoğu da böyle çalışır.",
+      "remediation": "Kurulum betiklerine yalnızca ihtiyacı olan paketler için izin verin: npm'de allow-scripts, pnpm'de allowBuilds, Bun'da trustedDependencies, Yarn'da enableScripts: false."
+    },
+    "supply.replaced-module": {
+      "title": "Modülün yerine başka bir modül konmuş",
+      "description": "go.mod içindeki bir replace satırı, kodun adını andığı modülün yerine başkasını derliyor. Import satırlarını okuyan bunu görmez; asıl modülün güncellemeleri ve güvenlik duyuruları da kopyaya ulaşmaz.",
+      "remediation": "İhtiyacınız olan değişiklik asıl modüle girince ona dönün. O zamana kadar nedenini replace satırının yanına yazın."
+    },
+    "supply.no-cooldown": {
+      "title": "Yeni sürümler için en düşük yaş ayarı yok",
+      "description": "Projenin ayarları, paket yöneticisinin bir sürümü yayımlandıktan dakikalar sonra kurmasına izin veriyor. Birkaç günlük bekleme süresi zararlı sürümlerin çoğunu dışarıda tutar, çünkü o zamana kadar genellikle kaldırılmış olurlar.",
+      "remediation": "Projede en düşük sürüm yaşını ayarlayın; böylece herkes için ve CI'da geçerli olur."
+    },
+    "upkeep.deprecated": {
+      "title": "Yazarı bu paketi bırakmış",
+      "description": "Yazarı bu sürümü kullanımdan kaldırılmış olarak işaretlemiş: artık kullanmayın diyor. Hiçbir düzeltme almaz, güvenlik sorunları için bile.",
+      "remediation": "Yazarının önerdiği pakete ya da sürüme geçin."
+    },
+    "upkeep.retracted": {
+      "title": "Yazarı bu sürümü geri çekmiş",
+      "description": "Modülün go.mod dosyası, derlediğiniz sürümü geri çekiyor. Yazarlar bunu bozuk ya da yanlışlıkla yayımlanmış sürümler için yapar.",
+      "remediation": "En yeni sürüme geçin."
+    },
+    "upkeep.abandoned": {
+      "title": "Bu pakete artık kimse bakmıyor",
+      "description": "Son sürümü üç yıldan eski ve kaynak deposu arşivlenmiş ya da sessiz. Biri açık bulursa kimse düzeltmeyecek.",
+      "remediation": "Acele gerekmeden önce bakımı süren bir seçenek arayın."
+    },
+    "upkeep.major-behind": {
+      "title": "Yeni bir ana sürüm çıkmış",
+      "description": "Daha yeni bir ana sürüm var. Eski ana sürümler giderek daha az düzeltme alır, bir noktadan sonra hiç almaz; ne kadar beklerseniz adım o kadar büyür.",
+      "remediation": "Sürüm notlarını okuyun ve güncellemeyi planlayın. Kodunuzda değişiklik gerektirebilir."
+    },
+    "upkeep.behind": {
+      "title": "Hiçbir şeyi bozmaması gereken güncellemeler",
+      "description": "Bu paketlerin aynı ana sürüm içinde daha yenileri var. Anlamsal sürümleme kurallarına göre bunlar yalnızca ekleme yapar ve hata düzeltir.",
+      "remediation": "Hepsini birlikte güncelleyin ve testlerinizi çalıştırın."
+    },
+    "upkeep.built-in": {
+      "title": "Platform bunu artık kendisi yapıyor",
+      "description": "JavaScript ya da Node.js bunu bugün kendi içinde sunuyor. Eksilen her paket, bozulabilecek ya da ele geçirilebilecek bir paket daha az demektir.",
+      "remediation": "O kodla bir daha uğraştığınızda yerleşik işlevi kullanın."
+    },
+    "hygiene.unused": {
+      "title": "Kullanılmayan paket",
+      "description": "Proje bu paketi canlı ortam için yazmış, ama hiçbir yerde kullanmıyor: ne import, ne komut, ne ayar. Yine de beraberinde getirdikleriyle birlikte her yere kuruluyor ve açıkları sizin açığınız oluyor.",
+      "remediation": "Kaldırın."
+    },
+    "hygiene.unused-dev": {
+      "title": "Kullanılmayan geliştirme paketi",
+      "description": "Proje bu paketi geliştirme için yazmış, ama hiçbir yerde kullanmıyor. Yine de her geliştiricinin bilgisayarına ve CI'a, yani parolaların ve anahtarların olduğu yere kuruluyor.",
+      "remediation": "Kaldırın."
+    },
+    "hygiene.missing": {
+      "title": "Kullanılıyor ama projede yazılı değil",
+      "description": "Kod, package.json içinde adı olmayan bir paketi import ediyor. Yalnızca başka bir paket onu getirdiği sürece çalışır. Bir güncellemeden sonra ya da pnpm ile import başarısız olur; o zamana kadar da sürümünü kimse seçmemiştir.",
+      "remediation": "Projeye yazın."
+    },
+    "hygiene.dev-in-production": {
+      "title": "Canlıda çalışan kod bir geliştirme paketi kullanıyor",
+      "description": "Canlı ortamda çalışan kod, devDependencies içindeki bir paketi import ediyor. Canlı ortam kurulumu bunları dışarıda bırakır; program \"Cannot find module\" hatasıyla durur.",
+      "remediation": "dependencies listesine taşıyın."
+    },
+    "hygiene.only-in-tests": {
+      "title": "Yalnızca testlerin kullandığı canlı ortam paketi",
+      "description": "Bu paketi yalnızca testler ya da derleme ayarları kullanıyor, ama dependencies listesinde duruyor. Bu yüzden getirdiği her şeyle birlikte canlı ortama da kuruluyor.",
+      "remediation": "devDependencies listesine taşıyın."
+    },
+    "hygiene.duplicates": {
+      "title": "Aynı paketin birden çok ana sürümü",
+      "description": "Proje bu paketlerin birden çok ana sürümünü kuruyor. Bu yer kaplar ve bir düzeltmenin her birinde ayrı ayrı yapılması gerekir.",
+      "remediation": "Eski sürümü isteyen paketleri güncelleyin. npm dedupe birleştirilebilenleri birleştirir."
+    },
+    "lockfile.missing": {
+      "title": "Kilit dosyası yok",
+      "description": "Proje paket istiyor ama kilit dosyası yok. Her kurulum başka sürümler getirebilir, canlıda tam olarak neyin çalıştığını kimse söyleyemez ve PackGO, yazılı paketlerin beraberinde getirdiklerini kontrol edemez.",
+      "remediation": "Kilit dosyasını oluşturup depoya ekleyin."
+    },
+    "lockfile.out-of-sync": {
+      "title": "Kilit dosyası projeyle uyuşmuyor",
+      "description": "Kilit dosyası projede yazılanlara uymuyor. Temiz bir kurulum hatayla durur ya da denenenden başka bir şey kurar.",
+      "remediation": "Kilit dosyasını yeniden yazdırın ve değişiklikle birlikte depoya ekleyin."
+    },
+    "lockfile.several": {
+      "title": "Birden çok paket yöneticisinin kilit dosyası",
+      "description": "Klasörde birden çok paket yöneticisinin kilit dosyası var. Yalnızca biri güncel tutulur; diğerini kullanan başka sürümler alır.",
+      "remediation": "Tek bir paket yöneticisine karar verin, diğer kilit dosyasını silin ve seçiminizi package.json içinde packageManager alanına yazın."
+    },
+    "lockfile.loose-range": {
+      "title": "Gelecekteki her sürümü kabul ediyor",
+      "description": "Yazılı aralığın üst sınırı yok. Kilit dosyası bir daha yazıldığında projeyi bozan yeni bir ana sürüm girebilir.",
+      "remediation": "Sınırı olan bir aralık yazın, örneğin ^4.17.21."
+    },
+    "lockfile.untidy": {
+      "title": "go.mod düzenli değil",
+      "description": "go.mod, kodun import ettikleriyle uyuşmuyor: kullandığı bir modül eksik ya da // indirect işareti yanlış.",
+      "remediation": "go mod tidy çalıştırın."
+    },
+    "license.not-allowed": {
+      "title": "Projenin izin vermediği lisans",
+      "description": "Projenin ayarları bu lisansı kabul etmiyor.",
+      "remediation": "Paketi değiştirin ya da biri onayladıysa gerekçesiyle birlikte bir ignore kaydı ekleyin."
+    },
+    "license.restrictive": {
+      "title": "Ağır koşulları olan lisans",
+      "description": "Bu lisans, kullanıcılar programa yalnızca ağ üzerinden erişse bile sizi kendi kaynak kodunuzu yayımlamaya zorlayabilir; ya da ticari veya rakip kullanımı yasaklar.",
+      "remediation": "Lisanslardan anlayan birine sorun, ticari lisans alın ya da paketi değiştirin."
+    },
+    "license.copyleft": {
+      "title": "GPL lisansı",
+      "description": "Bu paketi içeren bir programı başkasına verirseniz GPL sizi kendi kaynak kodunuzu da vermeye zorlayabilir. Yalnızca kendi sunucularınızda çalışan bir servis genellikle etkilenmez.",
+      "remediation": "Programı başkalarına verip vermediğinize bakın. Veriyorsanız paketi değiştirin ya da lisanslardan anlayan birine sorun."
+    },
+    "license.unknown": {
+      "title": "Lisans bulunamadı",
+      "description": "Kayıt sunucusunda bu paketler için bilinen bir lisans yazmıyor. Lisans olmadan kodu yazarından başka kimse kullanamaz.",
+      "remediation": "Paketin içinde bir lisans dosyası arayın ya da yazarına sorun."
+    }
+  }
+}
