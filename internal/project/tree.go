@@ -27,6 +27,12 @@ type Tree struct {
 	// Outside are links to code outside of Root, Closed the folders that
 	// can't be opened. Neither was read.
 	Outside, Closed []string
+	// Hidden are source files that lie in the folder although Git ignores
+	// them: tests that nobody commits, or code that a tool makes. Results of
+	// a build are left out.
+	Hidden []File
+	// rules are those of .gitignore, by the folder from which on they count.
+	rules map[string][]ignoreRule
 }
 
 // MaxFile is the size above which a source file is not read. Files that big
@@ -46,7 +52,8 @@ var skipDirs = map[string]bool{
 // Walk lists the files under root. It does not follow symbolic links, so a
 // hostile project can't lead it out of the folder.
 func Walk(ctx context.Context, root string) (*Tree, error) {
-	t := &Tree{Root: root, set: map[string]int{}}
+	t := &Tree{Root: root, set: map[string]int{}, rules: map[string][]ignoreRule{}}
+	budget := maxHidden
 	var walk func(rel string, rules []ignoreRule) error
 	walk = func(rel string, rules []ignoreRule) error {
 		if err := ctx.Err(); err != nil {
@@ -69,6 +76,7 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 		if slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == ".gitignore" && e.Type().IsRegular() }) {
 			if data, err := t.Read(join(".gitignore")); err == nil {
 				rules = append(slices.Clip(rules), parseIgnore(string(data), rel)...)
+				t.rules[rel] = rules
 			}
 		}
 		vendored := slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == "go.mod" })
@@ -76,7 +84,11 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 			name, path := e.Name(), join(e.Name())
 			switch {
 			case e.IsDir():
-				if skipDirs[name] || (vendored && name == "vendor") || ignored(rules, path, true) {
+				if skipDirs[name] || (vendored && name == "vendor") {
+					continue
+				}
+				if ignored(rules, path, true) {
+					t.hide(path, &budget)
 					continue
 				}
 				if err := walk(path, rules); err != nil {
@@ -89,7 +101,12 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 			case e.Type().IsRegular():
 				// A lock file counts even if Git ignores it: it decides what
 				// this folder installs.
-				if ignored(rules, path, false) && !isLock(name) {
+				// So does a Go file next to others, because the go command
+				// doesn't ask Git: x.pb.go.
+				if ignored(rules, path, false) && !isLock(name) && !strings.HasSuffix(name, ".go") {
+					if info, err := e.Info(); err == nil && codeExt.MatchString(name) {
+						t.Hidden = append(t.Hidden, File{Path: path, Size: info.Size()})
+					}
 					continue
 				}
 				info, err := e.Info()
@@ -109,6 +126,60 @@ func Walk(ctx context.Context, root string) (*Tree, error) {
 		return nil, err
 	}
 	return t, nil
+}
+
+// maxHidden limits the search in folders that Git ignores; they can hold
+// anything.
+const maxHidden = 20_000
+
+// Built reports whether a folder has a name that only holds results.
+func Built(name string) bool {
+	switch strings.ToLower(name) {
+	case "dist", "build", "out", "output", "coverage", "target", "tmp", "temp", "logs", "vendor", "release", "releases", "lib", "libs", "es", "esm", "cjs", "umd", "bin", "obj", "public", "static":
+		return true
+	}
+	return strings.HasPrefix(name, ".") || skipDirs[name]
+}
+
+// hide collects the source files of a folder that Git ignores.
+func (t *Tree) hide(rel string, budget *int) {
+	if Built(rel[strings.LastIndexByte(rel, '/')+1:]) {
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(t.Root, filepath.FromSlash(rel)))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if *budget--; *budget < 0 {
+			return
+		}
+		switch {
+		case e.IsDir():
+			t.hide(rel+"/"+e.Name(), budget)
+		case e.Type().IsRegular() && codeExt.MatchString(e.Name()):
+			if info, err := e.Info(); err == nil {
+				t.Hidden = append(t.Hidden, File{Path: rel + "/" + e.Name(), Size: info.Size()})
+			}
+		}
+	}
+}
+
+// Ignores reports whether Git would ignore a file, which need not be there.
+func (t *Tree) Ignores(rel string) bool {
+	rules := t.rules[""]
+	for i := 0; i < len(rel); i++ {
+		if rel[i] != '/' {
+			continue
+		}
+		if ignored(rules, rel[:i], true) {
+			return true
+		}
+		if r, ok := t.rules[rel[:i]]; ok {
+			rules = r
+		}
+	}
+	return ignored(rules, rel, false)
 }
 
 // leadsOut reports whether a link leads to a folder or a source file outside

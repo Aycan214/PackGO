@@ -248,3 +248,39 @@ func TestGo(t *testing.T) {
 		t.Errorf("%+v, %d lock files", sub.Deps[0], len(p.Locks))
 	}
 }
+
+func TestWhatGitIgnores(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		".gitignore": "/gen/**/*.ts\n*.pb.go\ncache/\n!keep.pb.go\n", "a/.gitignore": "x.js\n",
+		"gen/a/b.ts": "", "x.pb.go": "package x", "cache/deep/c.js": "", "cache/dist/d.js": "", "cache/e.txt": "", "a/x.js": "", "x.js": "",
+	} {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := Walk(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hidden []string
+	for _, f := range tree.Hidden {
+		hidden = append(hidden, f.Path)
+	}
+	slices.Sort(hidden)
+	if want := []string{"a/x.js", "cache/deep/c.js", "gen/a/b.ts"}; !slices.Equal(hidden, want) {
+		t.Errorf("hidden: %v, want %v", hidden, want)
+	}
+	if !tree.Has("x.pb.go") || !tree.Has("x.js") || tree.Has("a/x.js") {
+		t.Errorf("files: %v", tree.Files)
+	}
+	for file, want := range map[string]bool{"gen/new/z.ts": true, "gen/z.js": false, "cache/z": true, "a/x.js": true, "a/b/x.js": true, "b/x.js": false, "z.pb.go": true, "keep.pb.go": false} {
+		if got := tree.Ignores(file); got != want {
+			t.Errorf("Ignores(%s) = %v", file, got)
+		}
+	}
+}

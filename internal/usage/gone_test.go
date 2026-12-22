@@ -29,12 +29,35 @@ func TestGone(t *testing.T) {
 		"submodule":        {map[string]string{".gitmodules": "[submodule \"x\"]\n\tpath = vendor/x\n"}, ProbablyUnused},
 		"submodule is in":  {map[string]string{".gitmodules": "[submodule \"x\"]\n\tpath = vendor/x\n", "vendor/x/a.txt": ""}, Unused},
 		"sparse":           {map[string]string{".git/config": "[core]\n\tsparseCheckout = true\n"}, Unclear},
+		"made by a tool":   {map[string]string{".gitignore": "/src/proto/**/*.ts\n", "src/b.ts": "import {x} from '@/proto/a/x.client'"}, ProbablyUnused},
+		"made, relative":   {map[string]string{".gitignore": "*.gen.ts\n", "src/b.ts": "import {x} from './x.gen'"}, ProbablyUnused},
+		"made, is in":      {map[string]string{".gitignore": "*.gen.ts\n", "src/b.ts": "import {x} from './x.gen'", "src/x.gen.ts": "let y"}, Unused},
+		"result of build":  {map[string]string{".gitignore": "dist\n", "src/b.ts": "import {x} from '../dist/x.js'"}, Unused},
+		"broken import":    {map[string]string{".gitignore": "*.gen.ts\n", "src/b.ts": "import {x} from './nothing'"}, Unused},
 		"not sparse":       {map[string]string{".git/config": "[core]\n\tsparseCheckout = false\n", ".gitattributes": "lib export-ignore"}, Unused},
 	} {
 		c.files["package.json"], c.files["src/a.js"] = manifest, "let x"
 		r := analyze(t, c.files)
 		if got := r.Uses["left-pad"].Verdict; got != c.want {
 			t.Errorf("%s: %d, want %d (%+v)", name, got, c.want, r.Gone)
+		}
+	}
+}
+
+// Tests that Git ignores are in the folder all the same, and so is code that a
+// tool made. What they import is not surely unused.
+func TestHiddenFiles(t *testing.T) {
+	r := analyze(t, map[string]string{
+		"package.json":              `{"dependencies": {"left-pad": "1", "in-build": "1", "used": "1", "no-one": "1"}, "devDependencies": {"@testing-library/react": "1"}}`,
+		".gitignore":                "/src/**/__tests__/\n/build/\n*.gen.ts\n",
+		"src/a.js":                  "import 'used'",
+		"src/x/__tests__/a.test.js": "import {render} from '@testing-library/react'",
+		"src/api.gen.ts":            "import p from 'left-pad'; import u from 'used'",
+		"build/a.js":                "require('in-build')",
+	})
+	for name, want := range map[string]Verdict{"left-pad": Unclear, "@testing-library/react": Unclear, "used": Used, "in-build": Unused, "no-one": Unused} {
+		if u := r.Uses[name]; u.Verdict != want {
+			t.Errorf("%s: %d, want %d (%s %v)", name, u.Verdict, want, u.Reason, u.Args)
 		}
 	}
 }

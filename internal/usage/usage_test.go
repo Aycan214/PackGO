@@ -302,6 +302,24 @@ func TestWordsInSettings(t *testing.T) {
 
 // @babel/helper wants @babel/core from whoever installs it, which is
 // @babel/core itself.
+func TestResolversOfESLint(t *testing.T) {
+	for file, text := range map[string]string{
+		".eslintrc.js":      "module.exports = {settings: {'import/resolver': {node: {}, webpack: {config: './w.js'}, typescript: {}}}}",
+		".eslintrc.json":    `{"settings": {"import/resolver": {"webpack": {"config": "./w.js"}, "typescript": {}}}}`,
+		"eslint.config.mjs": "export default [{settings: {'import/resolver': {typescript: true, webpack: true}}}]",
+	} {
+		r := analyze(t, map[string]string{
+			"package.json": `{"devDependencies": {"eslint-import-resolver-typescript": "1", "eslint-import-resolver-webpack": "1", "eslint-import-resolver-alias": "1"}}`,
+			file:           text, "src/a.js": "let x",
+		})
+		for name, want := range map[string]Verdict{"typescript": Used, "webpack": Used, "alias": Unused} {
+			if u := r.Uses["eslint-import-resolver-"+name]; u.Verdict != want {
+				t.Errorf("%s, %s: %d, want %d (%s)", file, name, u.Verdict, want, u.Reason)
+			}
+		}
+	}
+}
+
 func TestPeerOfItsOwnParts(t *testing.T) {
 	const deps = `"dependencies": {"core": "1", "tool": "1", "base": "1"}`
 	r := analyze(t, map[string]string{

@@ -67,6 +67,8 @@ type Use struct {
 	carriesAt Place
 	// shadow is an import of its name that loads a module of Node.js instead.
 	shadow Place
+	// hidden is an import of it in a file that Git ignores.
+	hidden Place
 	// Mentions are places that name it without clearly using it.
 	Mentions []Place
 	// Docs are mentions in documentation and comments.
@@ -263,7 +265,8 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	for _, r := range a.results {
 		a.sources += r.Sources
 	}
-	gone := findGone(p, t)
+	a.readHidden()
+	gone := append(findGone(p, t), a.findMade(files)...)
 	for m, r := range a.results {
 		r.Gone = goneFor(m, gone)
 		a.decide(r)
@@ -509,6 +512,12 @@ func (a *analysis) file(s *scanned, missing map[*inventory.Manifest]map[string]*
 				u.other(at(k.Line), "config")
 			} else {
 				note(&u.Mentions, at(k.Line))
+			}
+		}
+		if strings.Contains(strings.ToLower(s.file.Path), "eslint") {
+			// settings: {"import/resolver": {typescript: {}, webpack: {…}}}
+			if u := a.use(ms, "eslint-import-resolver-"+k.Text); u != nil {
+				u.other(at(k.Line), "config")
 			}
 		}
 	}
@@ -1029,6 +1038,8 @@ func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 			set(Unclear, "%s uses %s, which the project does not list; this package brings it along", u.carriesAt.File, u.carries)
 		case len(u.Mentions) > 0:
 			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
+		case u.hidden.File != "":
+			set(Unclear, "only %s imports it, a file that Git ignores", u.hidden.File)
 		case u.shadow.File != "":
 			set(ProbablyUnused, "%s imports this name, but Node.js has a module of its own with it and loads that one", u.shadow.File)
 		case a.anywhere[name].File != "" && a.elsewhere(r.Manifest, name):
