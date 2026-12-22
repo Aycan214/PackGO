@@ -16,8 +16,8 @@ Only the latest release gets fixes.
   |---|---|
   | `api.osv.dev` | known vulnerabilities and malicious packages |
   | `api.deps.dev` | release dates, licenses, what a version brings along |
-  | `registry.npmjs.org`, `api.npmjs.org` | details of a version, downloads |
-  | `proxy.golang.org` | Go versions and retractions |
+  | `registry.npmjs.org`, `api.npmjs.org` | details of a version, downloads, and the versions there are if the project has no lock file |
+  | `proxy.golang.org` | Go versions, retractions and the `go.mod` files of your modules. PackGO asks the proxy not to fetch a module it doesn't have yet |
   | `raw.githubusercontent.com`, `www.cisa.gov` | CISA's list of exploited vulnerabilities, the same file for everybody |
   | `api.first.org` | EPSS scores, asked by CVE number |
 
@@ -33,7 +33,8 @@ Only the latest release gets fixes.
 ## What it does with the project
 
 - It only reads files. It never runs code, scripts or a package manager in the
-  project, and doesn't need `node_modules`.
+  project, and doesn't need `node_modules`. Only if a lock file is missing does it
+  read npm's or pnpm's own note there.
 - It takes the project and the answers of the services for hostile: names and
   texts are cleaned before they are shown, files and answers have size limits, and
   it follows no link that leads out of the project.

@@ -59,10 +59,10 @@ packgo rules                    # list the rules
   letter away from a popular one, releases only days old, install scripts.
 - **Upkeep:** deprecated, retracted and abandoned packages, archived
   repositories, versions far behind, and packages that the language replaces.
-- **Unused and misplaced packages:** declared but used nowhere, used but not
-  declared, development packages in production code, and several copies of one
-  package. PackGO reads the imports, scripts and settings files, and knows what
-  common tools load by name.
+- **Unused and misplaced packages:** declared but used nowhere, used only by
+  source files that nobody imports, used but not declared, development packages in
+  production code, and several copies of one package. PackGO reads the imports,
+  scripts and settings files, and knows what common tools load by name.
 - **Lock files and licenses:** missing, out of step or damaged lock files, and
   licenses you don't want.
 
@@ -72,8 +72,9 @@ packgo rules                    # list the rules
 
 Each finding is *confirmed*, *likely* or *for review*. One for review never fails
 a gate and is never repaired by `packgo fix`. A package counts as unused only if
-its name stands nowhere in the project; if something could still load it, PackGO
-says what.
+its name stands nowhere in the project and no other package needs it there. If
+something could still load it, PackGO doesn't call it unused and says what to look
+at.
 
 ### One plan instead of a hundred findings
 
@@ -143,8 +144,9 @@ private stay here, and `--offline` sends nothing at all. Details are in
 - It reads `package-lock.json`, `yarn.lock` (1 and Berry), `pnpm-lock.yaml`,
   `bun.lock`, `package.json`, `go.mod` and `go.sum`. The old binary `bun.lockb`
   can't be read; the report says how to convert it.
-- Without a lock file the installed versions are unknown, so the checks that need
-  them are reported as not possible.
+- Without a lock file it checks what npm noted in `node_modules`, or else the
+  versions that an install would bring today. The report says which, and calls
+  what it finds that way *likely*. For Yarn and Bun it always works them out.
 - Manifests in example and test folders are left out and listed.
 - The first run on a large project takes a while, because the services are asked
   about every package. The answers are kept, so the next one takes seconds.

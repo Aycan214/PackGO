@@ -8,6 +8,10 @@ The first version.
   several lock files.
 - 37 rules in seven groups: malicious packages, known vulnerabilities, supply
   chain, upkeep, unused and misplaced packages, lock files, licenses.
+- Projects without a lock file: PackGO checks what npm or pnpm noted in
+  `node_modules`, or the versions that an install would bring today.
+- Unused packages with the reason, also those that only unused files or other
+  unused packages need. When something could still load one, it says so.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For
   Go, whether the vulnerable package is imported.
