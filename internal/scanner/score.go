@@ -183,6 +183,8 @@ func ComputeReadiness(r *Report) Readiness {
 		out.Verdict, out.Reason = VerdictNeedsWork, i18n.Tf("%d high-severity issue(s) should be fixed before deploy", high)
 	case out.Score < 80:
 		out.Verdict, out.Reason = VerdictNeedsWork, i18n.T("several medium/low issues to clean up")
+	case r.Unconfirmed != "":
+		out.Verdict, out.Reason = VerdictReady, i18n.T("no blocking issues found by the selected checks, but the plan is not confirmed; see the notes")
 	default:
 		out.Verdict, out.Reason = VerdictReady, i18n.T("no blocking issues found by the selected checks")
 	}

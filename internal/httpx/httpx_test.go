@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -294,5 +296,113 @@ func TestLongRefusal(t *testing.T) {
 	}
 	if s := c.Stats(); len(s) != 1 || s[0].Err == nil {
 		t.Errorf("the report wouldn't mention it: %+v", s)
+	}
+}
+
+// What a service refuses for minutes is also not asked by the next run, or by
+// one that runs at the same time, as long as they share a cache.
+func TestRefusalIsShared(t *testing.T) {
+	var asked atomic.Int32
+	dir := t.TempDir()
+	client := func() *Client {
+		return New(Options{Dir: dir, Transport: fake(func(r *http.Request) (int, string, http.Header) {
+			if strings.HasSuffix(r.URL.Path, "/latest") {
+				asked.Add(1)
+				return 429, "", http.Header{"Retry-After": {"60"}}
+			}
+			return 200, "{}", nil
+		})})
+	}
+	before := client() // it was there first
+	latest := Request{URL: "https://registry.npmjs.org/a/latest", Kind: "newest"}
+	if _, err := client().Do(t.Context(), latest); err == nil {
+		t.Fatal("no error")
+	}
+	for _, c := range []*Client{before, client()} {
+		_, err := c.Do(t.Context(), latest)
+		if err == nil || !strings.Contains(err.Error(), "npm registry: answered Too Many Requests") || !strings.Contains(err.Error(), "a minute") {
+			t.Errorf("error %v", err)
+		}
+		if _, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/a/1.0.0"}); err != nil {
+			t.Errorf("other questions aren't put any more: %v", err)
+		}
+		if s := c.Stats(); len(s) != 1 || s[0].Err == nil {
+			t.Errorf("the report wouldn't mention it: %+v", s)
+		}
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("asked %d times", n)
+	}
+	c := client()
+	c.now = func() time.Time { return time.Now().Add(2 * time.Minute) }
+	if _, _ = c.Do(t.Context(), latest); asked.Load() != 2 {
+		t.Error("never asked again")
+	}
+}
+
+// Short breaks are granted, but not one after the other for ever.
+func TestRestsOnlySoLong(t *testing.T) {
+	c := New(Options{Dir: "off", Transport: fake(func(*http.Request) (int, string, http.Header) {
+		return 429, "", http.Header{"Retry-After": {"1"}}
+	})})
+	c.patient = 1500 * time.Millisecond
+	began := time.Now()
+	_ = Each(t.Context(), 100, func(i int) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/" + strconv.Itoa(i)})
+		if err == nil {
+			t.Error("no error")
+		}
+		return nil
+	})
+	if d := time.Since(began); d > 3*time.Second {
+		t.Errorf("took %s", d)
+	}
+}
+
+// After a service had too much to do, it is asked more slowly.
+func TestSlowsDown(t *testing.T) {
+	var n atomic.Int32
+	var mu sync.Mutex
+	var at []time.Time
+	c := New(Options{Dir: "off", Transport: fake(func(*http.Request) (int, string, http.Header) {
+		if n.Add(1) == 20 {
+			return 429, "", nil
+		}
+		mu.Lock()
+		at = append(at, time.Now())
+		mu.Unlock()
+		return 200, "{}", nil
+	})})
+	c.pause = 200 * time.Millisecond
+	if err := Each(t.Context(), 120, func(i int) error {
+		_, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/" + strconv.Itoa(i)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	late := slices.DeleteFunc(at, func(x time.Time) bool { return x.Sub(at[0]) < 150*time.Millisecond })
+	if len(late) == 0 {
+		t.Skip("everything was asked before the refusal")
+	}
+	if d := late[len(late)-1].Sub(late[0]); d < time.Duration(len(late)-1)*slower/4 {
+		t.Errorf("%d questions within %s after the refusal", len(late), d)
+	}
+}
+
+// Only the beginning of a large document.
+func TestFirst(t *testing.T) {
+	for _, honored := range []bool{true, false} {
+		c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+			if r.Header.Get("Range") != "bytes=0-9" {
+				t.Errorf("Range %q", r.Header.Get("Range"))
+			}
+			if honored {
+				return 206, "0123456789", nil
+			}
+			return 200, "0123456789abcdef", nil
+		})})
+		if data, err := c.Do(t.Context(), Request{URL: "https://registry.npmjs.org/a", First: 10}); err != nil || string(data) != "0123456789" {
+			t.Errorf("%q, %v", data, err)
+		}
 	}
 }

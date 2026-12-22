@@ -127,6 +127,9 @@ type Report struct {
 	BaselineApplied bool
 	// Notes are remarks about the run.
 	Notes []string
+	// Unconfirmed says why the plan may name versions that are not the best
+	// choice. The findings are complete.
+	Unconfirmed string
 }
 
 // Accepted is a finding that somebody decided to live with. It doesn't count,

@@ -3,6 +3,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,9 @@ type Client struct {
 
 // ErrHeld says that a package was not looked up because its name is private.
 var ErrHeld = errors.New("its name is private")
+
+// ErrNoTree says that deps.dev gave up on what a package brings along.
+var ErrNoTree = errors.New("deps.dev could not work out the tree")
 
 func (c *Client) held(eco inventory.Ecosystem, name string) bool {
 	return c.Held[Key{Eco: eco, Name: name}]
@@ -229,6 +233,74 @@ func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVers
 		return nil, err
 	}
 	return &v, nil
+}
+
+// NPMNewest names the newest version of a package. The registry counts how
+// often somebody asks for "latest" and refuses more after a while. The
+// document that every install reads says it in its first lines, and that comes
+// from a cache near by.
+func (c *Client) NPMNewest(ctx context.Context, name string) (string, error) {
+	if c.held(inventory.NPM, name) {
+		return "", ErrHeld
+	}
+	if !ValidNPMName(name) {
+		return "", httpx.ErrNotFound
+	}
+	var version string
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name), TTL: fresh, Tag: "tag1", First: 16 << 10, Accept: "application/vnd.npm.install-v1+json", Reduce: func(data []byte) ([]byte, error) {
+		return json.Marshal(firstTag(data))
+	}}, &version)
+	if err != nil || version != "" {
+		return version, err
+	}
+	v, err := c.NPMVersion(ctx, name, "latest")
+	if err != nil {
+		return "", err
+	}
+	return v.Version, nil
+}
+
+// firstTag reads "latest" out of the beginning of a package's document, ""
+// if it doesn't get that far.
+func firstTag(data []byte) string {
+	d := json.NewDecoder(bytes.NewReader(data))
+	depth, tags := 0, false
+	for key := true; ; {
+		t, err := d.Token()
+		if err != nil {
+			return ""
+		}
+		switch t {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+			key = true
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			if depth--; tags && depth == 1 {
+				return "" // there is no such tag
+			}
+			key = true
+			continue
+		}
+		s, _ := t.(string)
+		if !key {
+			key = true
+			continue
+		}
+		switch {
+		case depth == 1 && s == "versions":
+			return ""
+		case depth == 1:
+			tags = s == "dist-tags"
+		case depth == 2 && tags && s == "latest":
+			if t, err = d.Token(); err != nil {
+				return ""
+			}
+			s, _ = t.(string)
+			return s
+		}
+		key = false
+	}
 }
 
 // NPMPackage is what a package manager reads to choose a version.
@@ -504,7 +576,7 @@ func (c *Client) Tree(ctx context.Context, name, version string) (map[string][]s
 				return nil, err
 			}
 			if a.Error != "" || len(a.Nodes) == 0 {
-				return nil, errors.New("deps.dev could not work out the tree")
+				return nil, ErrNoTree
 			}
 			tree := map[string][]string{}
 			for _, n := range a.Nodes {

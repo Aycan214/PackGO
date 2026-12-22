@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -72,6 +73,10 @@ type World struct {
 	Downloads map[string]int
 	// Down answers with an error for hosts in it.
 	Down map[string]bool
+	// Busy refuses every question to a host for as many seconds.
+	Busy map[string]int
+	// Fresh are npm versions, "name@version", that deps.dev hasn't seen yet.
+	Fresh map[string]bool
 
 	mu    sync.Mutex
 	Asked []string // every address and body, in the order they came
@@ -97,9 +102,12 @@ func (w *World) RoundTrip(req *http.Request) (*http.Response, error) {
 	w.mu.Lock()
 	w.Asked = append(w.Asked, req.URL.String()+" "+string(body))
 	w.mu.Unlock()
-	status, answer := 404, any(nil)
+	status, answer, header := 404, any(nil), http.Header{}
 	if w.Down[req.URL.Host] {
 		status = 403
+	} else if n := w.Busy[req.URL.Host]; n > 0 {
+		status = 429
+		header.Set("Retry-After", strconv.Itoa(n))
 	} else if a := w.answer(req.URL, body); a != nil {
 		status, answer = 200, a
 	}
@@ -108,7 +116,7 @@ func (w *World) RoundTrip(req *http.Request) (*http.Response, error) {
 		b, _ := json.Marshal(answer)
 		data = string(b)
 	}
-	return &http.Response{StatusCode: status, Status: http.StatusText(status), Header: http.Header{}, Body: io.NopCloser(bytes.NewReader([]byte(data))), Request: req}, nil
+	return &http.Response{StatusCode: status, Status: http.StatusText(status), Header: header, Body: io.NopCloser(bytes.NewReader([]byte(data))), Request: req}, nil
 }
 
 type m = map[string]any
@@ -315,7 +323,7 @@ func (w *World) info(k key) m {
 		v["publishedAt"], v["licenses"] = date(x.Published), []string{orMIT(x.License)}
 	} else {
 		x, ok := w.NPM[k.Name][k.Version]
-		if !ok {
+		if !ok || w.Fresh[k.Name+"@"+k.Version] {
 			return m{}
 		}
 		repo = x.Repo

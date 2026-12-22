@@ -66,14 +66,21 @@ type Client struct {
 	slots   map[string]chan struct{} // by host
 	now     func() time.Time
 	pause   time.Duration // before the second try
+	patient time.Duration // the longest break that a service gets
 
 	mu    sync.Mutex
 	stats map[string]*Stat
 	// failed counts the requests to a host that failed in a row. A service
 	// that can't be reached is not worth waiting for a thousand times.
 	failed map[string]int
-	// quiet is until when a host wants to be left alone.
-	quiet map[string]time.Time
+	// quiet is until when a host wants to be left alone, rested how long it
+	// was so far.
+	quiet  map[string]time.Time
+	rested map[string]time.Duration
+	// gap is the time between two questions to a host that had too much to do,
+	// and next when it gets the next one.
+	gap  map[string]time.Duration
+	next map[string]time.Time
 	// refused has the questions that a host doesn't want for a while.
 	refused map[string]refused
 	// again counts the questions that were put a second time, by host.
@@ -136,7 +143,7 @@ func New(o Options) *Client {
 		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
-	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, quiet: map[string]time.Time{}, refused: map[string]refused{}, open: map[string]*question{}}
+	c := &Client{offline: o.Offline, dir: dir, slots: map[string]chan struct{}{}, now: time.Now, pause: 300 * time.Millisecond, patient: 20 * time.Second, stats: map[string]*Stat{}, failed: map[string]int{}, again: map[string]int{}, quiet: map[string]time.Time{}, rested: map[string]time.Duration{}, gap: map[string]time.Duration{}, next: map[string]time.Time{}, refused: map[string]refused{}, open: map[string]*question{}}
 	for host := range hosts {
 		c.slots[host] = make(chan struct{}, atOnce(host))
 	}
@@ -196,6 +203,8 @@ type Request struct {
 	Kind string
 	// Max limits the size of the answer.
 	Max int64
+	// First asks only for so many bytes from the beginning of the answer.
+	First int64
 	// Reduce turns a large answer into the part that is worth keeping.
 	Reduce func([]byte) ([]byte, error)
 }
@@ -257,7 +266,9 @@ func (c *Client) ask(ctx context.Context, r Request, u *url.URL, key string) ([]
 		return nil, ctx.Err()
 	}
 	if err := c.refusal(r); err != nil {
-		return nil, fmt.Errorf("%s: %w", hosts[u.Host], err)
+		err = fmt.Errorf("%s: %w", hosts[u.Host], err)
+		c.count(u.Host, func(s *Stat) { s.Err = err })
+		return nil, err
 	}
 	var before error
 	c.count(u.Host, func(s *Stat) {
@@ -280,6 +291,9 @@ func (c *Client) ask(ctx context.Context, r Request, u *url.URL, key string) ([]
 		c.count(u.Host, func(*Stat) {
 			if c.failed[u.Host]++; err == nil || errors.Is(err, ErrNotFound) {
 				c.failed[u.Host] = 0
+				if c.gap[u.Host] -= c.gap[u.Host] / 64; c.gap[u.Host] < slower/10 {
+					c.gap[u.Host] = 0 // it copes again
+				}
 			}
 		})
 	}
@@ -318,7 +332,7 @@ func (c *Client) GetJSON(ctx context.Context, r Request, out any) error {
 func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 	const tries = 4
 	for try := 1; ; try++ {
-		if err := c.rest(ctx, r.URL); err != nil {
+		if err := c.rest(ctx, r); err != nil {
 			return nil, err
 		}
 		data, wait, err := c.hurry(ctx, r)
@@ -328,23 +342,18 @@ func (c *Client) fetch(ctx context.Context, r Request) ([]byte, error) {
 		if wait == 0 {
 			wait = c.pause << (2 * (try - 1))
 		}
-		if wait > patient && errors.As(err, new(busy)) {
-			return nil, c.refuse(r, wait, err)
-		}
-		wait = min(wait, patient)
 		if errors.As(err, new(busy)) {
-			c.leave(r.URL, wait)
+			if wait > c.patient || !c.leave(r.URL, wait) {
+				return nil, c.refuse(r, wait, err)
+			}
 		}
 		select {
-		case <-time.After(wait):
+		case <-time.After(min(wait, c.patient)):
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 }
-
-// patient is the longest that anybody waits because a service wants a break.
-const patient = 20 * time.Second
 
 // refused is the error of a service that wants to be left alone for longer.
 type refused struct {
@@ -352,22 +361,43 @@ type refused struct {
 	until time.Time
 }
 
-// refuse makes sure that nobody puts this sort of question again for now.
+// refuse makes sure that nobody puts this sort of question again for now,
+// also not another run with the same cache.
 func (c *Client) refuse(r Request, wait time.Duration, err error) error {
-	x := refused{fmt.Errorf("%w and wants no more questions of this kind for %d minutes", err, int((wait+time.Minute-1)/time.Minute)), time.Now().Add(wait)}
+	wait = min(max(wait, time.Minute), time.Hour)
+	minutes := "a minute"
+	if n := int((wait + time.Minute - 1) / time.Minute); n > 1 {
+		minutes = strconv.Itoa(n) + " minutes"
+	}
+	x := refused{fmt.Errorf("%w and wants no more questions of this kind for %s", err, minutes), c.now().Add(wait)}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.refused[hostOf(r.URL)+" "+r.Kind] = x
+	c.mu.Unlock()
+	c.write(c.sign(r), entry{Time: x.until, Status: http.StatusTooManyRequests}, []byte(x.Error()))
 	return x
 }
 
+// sign is where the cache says that a service refuses a sort of question.
+func (c *Client) sign(r Request) string {
+	return c.key(Request{URL: "https://" + hostOf(r.URL), Tag: "refused " + r.Kind})
+}
+
 func (c *Client) refusal(r Request) error {
+	at := hostOf(r.URL) + " " + r.Kind
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if x, ok := c.refused[hostOf(r.URL)+" "+r.Kind]; ok && time.Now().Before(x.until) {
-		return x
+	x, ok := c.refused[at]
+	c.mu.Unlock()
+	if !ok && c.dir != "" {
+		text, _, until, found := c.load(c.sign(r))
+		if !found {
+			return nil
+		}
+		x = refused{errors.New(string(text)), until}
 	}
-	return nil
+	if left := x.until.Sub(c.now()); left <= 0 || left > time.Hour {
+		return nil
+	}
+	return x
 }
 
 // busy is the error of a service that has too much to do.
@@ -381,28 +411,57 @@ func hostOf(address string) string {
 	return u.Host
 }
 
-// leave keeps all questions from a service for a while.
-func (c *Client) leave(address string, wait time.Duration) {
+// slower is the least time between two questions to a service that had too
+// much to do.
+const slower = 10 * time.Millisecond
+
+// leave keeps all questions from a service for a while, and makes them come
+// more slowly after that. It reports false if the service had enough breaks.
+func (c *Client) leave(address string, wait time.Duration) bool {
+	host := hostOf(address)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if until := time.Now().Add(wait); until.After(c.quiet[hostOf(address)]) {
-		c.quiet[hostOf(address)] = until
+	now := time.Now()
+	from := c.quiet[host]
+	if from.Before(now) { // the first to hear of this break
+		from = now
+		c.gap[host] = min(max(slower, 2*c.gap[host]), 10*slower)
 	}
+	if until := now.Add(wait); until.After(from) {
+		if c.rested[host]+until.Sub(from) > c.patient {
+			return false
+		}
+		c.rested[host] += until.Sub(from)
+		c.quiet[host] = until
+	}
+	return true
 }
 
-// rest waits as long as a service wants to be left alone.
-func (c *Client) rest(ctx context.Context, address string) error {
-	c.mu.Lock()
-	wait := time.Until(c.quiet[hostOf(address)])
-	c.mu.Unlock()
-	if wait <= 0 {
-		return nil
-	}
-	select {
-	case <-time.After(wait):
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+// rest waits as long as a service wants to be left alone, and then for its
+// turn. Somebody else can hear of a refusal in the meantime.
+func (c *Client) rest(ctx context.Context, r Request) error {
+	host := hostOf(r.URL)
+	for {
+		if err := c.refusal(r); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		now := time.Now()
+		at := c.quiet[host]
+		if gap := c.gap[host]; !at.After(now) && gap > 0 {
+			if at = c.next[host]; !at.After(now) {
+				c.next[host] = now.Add(gap)
+			}
+		}
+		c.mu.Unlock()
+		if !at.After(now) {
+			return nil
+		}
+		select {
+		case <-time.After(at.Sub(now)):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 }
 
@@ -482,6 +541,9 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 	if r.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if r.First > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=0-%d", r.First-1))
+	}
 	resp, err := c.http.Do(req)
 	if err != nil {
 		var ue *url.Error
@@ -496,7 +558,7 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 	}
 	defer resp.Body.Close()
 	switch s := resp.StatusCode; {
-	case s == http.StatusOK:
+	case s == http.StatusOK || s == http.StatusPartialContent && r.First > 0:
 	case s == http.StatusNotFound || s == http.StatusGone:
 		return nil, -1, ErrNotFound
 	case s == http.StatusTooManyRequests || s >= 500:
@@ -507,6 +569,12 @@ func (c *Client) once(ctx context.Context, r Request) (data []byte, wait time.Du
 		return nil, time.Duration(secs) * time.Second, err
 	default:
 		return nil, -1, fmt.Errorf("answered %s", resp.Status)
+	}
+	if r.First > 0 {
+		if data, err = io.ReadAll(io.LimitReader(resp.Body, r.First)); err != nil {
+			return nil, 0, err
+		}
+		return data, 0, nil
 	}
 	limit := r.Max
 	if limit == 0 {
@@ -549,10 +617,14 @@ func (c *Client) load(key string) (data []byte, status int, at time.Time, ok boo
 
 // store writes to the cache. A cache that can't be written only costs time.
 func (c *Client) store(key string, data []byte, status int) {
+	c.write(key, entry{c.now(), status}, data)
+}
+
+func (c *Client) write(key string, e entry, data []byte) {
 	if c.dir == "" {
 		return
 	}
-	head, _ := json.Marshal(entry{c.now(), status})
+	head, _ := json.Marshal(e)
 	name := c.file(key)
 	tmp, err := os.CreateTemp(filepath.Dir(name), "tmp-")
 	if errors.Is(err, fs.ErrNotExist) && os.MkdirAll(filepath.Dir(name), 0o700) == nil {

@@ -415,11 +415,11 @@ func (p *planner) options(r *root) {
 	if _, private := p.in.Facts.Private[r.pkg]; private {
 		return
 	}
-	releases, err := p.in.Facts.Client.Releases(p.ctx, inventory.NPM, r.pkg.Name)
-	if err != nil {
+	releases := p.in.Facts.Releases(p.ctx, inventory.NPM, r.pkg.Name)
+	if len(releases) == 0 {
 		return
 	}
-	latest, _ := p.in.Facts.Newest(inventory.NPM, r.pkg.Name)
+	latest := p.newest(inventory.NPM, r.pkg.Name)
 	have, _ := semver.Parse(r.pkg.Version)
 	inRange, sameMajor := r.pkg.Version, r.pkg.Version
 	for _, x := range releases {
@@ -456,8 +456,8 @@ func (p *planner) options(r *root) {
 		r.options = append(r.options, o)
 		wg.Go(func() {
 			for _, v := range older[:min(len(older), 3)] {
-				tree, err := p.in.Facts.Client.Tree(p.ctx, r.pkg.Name, v)
-				if err != nil {
+				tree := p.in.Facts.Tree(p.ctx, r.pkg.Name, v)
+				if tree == nil {
 					continue
 				}
 				tree[r.pkg.Name] = append(slices.DeleteFunc(tree[r.pkg.Name], func(x string) bool { return x == v }), version)
@@ -537,7 +537,7 @@ func (p *planner) refresh(list []*problem) {
 func (p *planner) updates(l *inventory.Lockfile) bool {
 	found := false
 	for _, r := range p.behind.Packages {
-		latest, _ := p.in.Facts.Newest(inventory.NPM, r.Name)
+		latest := p.newest(inventory.NPM, r.Name)
 		for _, pkg := range p.byID[r.Ecosystem+" "+r.ID()] {
 			if pkg.Lock != l {
 				continue

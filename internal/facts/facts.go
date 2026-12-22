@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -38,8 +39,8 @@ type Options struct {
 	GoVersions []string
 	// Newest has versions that are known to be the newest of npm packages.
 	Newest map[string]string
-	// Ready is called once NPM and Gone are complete. The rest may still be
-	// on its way.
+	// Ready is called once NPM and Gone are complete, and with Few also Vulns.
+	// The rest may still be on its way.
 	Ready func(*Facts)
 }
 
@@ -55,10 +56,14 @@ type Facts struct {
 	PrivateNames map[string]string
 	// NPM holds the registry's data by "name@version".
 	NPM map[string]*registry.NPMVersion
+	// Few says that only rules run that need little from the registry, so NPM
+	// lacks most versions. Details gets them.
+	Few bool
 	// Gone are npm versions the registry no longer has; the value is true if
 	// it has no package of that name at all.
 	Gone map[string]bool
-	// Latest is the newest npm version by name.
+	// Latest is the newest npm version by name. Of its data, only Version,
+	// Deprecated and Repo are always there.
 	Latest map[string]*registry.NPMVersion
 	// Unknown are declared npm names the registry doesn't have.
 	Unknown map[string]bool
@@ -80,6 +85,7 @@ type Facts struct {
 	Client *registry.Client
 	adv    *advisory.Client
 	goes   map[string][]*advisory.Vuln // by release of Go
+	newer  map[string]string           // see Current
 	mu     sync.Mutex
 }
 
@@ -100,7 +106,8 @@ const (
 	Attacks  Purpose = "attacks"  // which vulnerabilities attackers use
 	Versions Purpose = "versions" // the npm registry's data about versions
 	Newest   Purpose = "newest"
-	Dates    Purpose = "dates" // dates, licenses and repositories
+	Dates    Purpose = "dates"  // dates, licenses and repositories
+	Advice   Purpose = "advice" // what makes a suggestion better, but no finding
 )
 
 func (f *Facts) fail(p Purpose, err error) {
@@ -211,7 +218,7 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 		NPM: map[string]*registry.NPMVersion{}, Gone: map[string]bool{}, Latest: map[string]*registry.NPMVersion{}, Unknown: map[string]bool{},
 		Infos: map[registry.Key]registry.Info{}, Go: map[string]*registry.GoModule{}, Major: map[string]GoMajor{}, Repos: map[string]registry.Repo{},
 		Vulns: map[advisory.Query][]*advisory.Vuln{}, Safe: map[advisory.Query]string{}, Before: map[string][]*registry.NPMVersion{}, Similar: map[string]Lookalike{},
-		Errors: map[Purpose]error{}, Client: &registry.Client{H: h}, adv: &advisory.Client{H: h}, goes: map[string][]*advisory.Vuln{},
+		Errors: map[Purpose]error{}, Client: &registry.Client{H: h}, adv: &advisory.Client{H: h}, goes: map[string][]*advisory.Vuln{}, newer: map[string]string{},
 	}
 	x := newPrivacy(p, opts.Private)
 	settings := map[*inventory.Lockfile]*inventory.Settings{}
@@ -245,6 +252,7 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 		}
 	}
 	direct := map[registry.Key]bool{} // by name, without a version
+	unlocked := map[string]bool{}     // names that npm may not have at all
 	for _, m := range p.Manifests {
 		for _, d := range m.Deps {
 			if d.Source != inventory.FromRegistry || d.Group == inventory.Indirect {
@@ -261,6 +269,9 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 				continue
 			}
 			direct[registry.Key{Eco: m.Ecosystem, Name: d.Real}] = true
+			if d.Package == nil {
+				unlocked[d.Real] = true
+			}
 		}
 	}
 	// What is private stays private for whoever asks later, such as the plan.
@@ -280,10 +291,29 @@ func Collect(ctx context.Context, h *httpx.Client, p *inventory.Project, g *deps
 	}
 
 	var wg sync.WaitGroup
-	dates, versions := make(chan struct{}), make(chan struct{})
-	wg.Go(func() { f.vulns(ctx, asked, opts.GoVersions) })
+	f.Few = !opts.wants(aboutAll...)
+	found, dates, versions := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	wg.Go(func() { f.vulns(ctx, asked, opts.GoVersions, found) })
 	wg.Go(func() { defer close(dates); f.dates(ctx, asked) })
-	wg.Go(func() { defer close(versions); f.versions(ctx, asked) })
+	wg.Go(func() {
+		defer close(versions)
+		if !f.Few {
+			f.versions(ctx, asked)
+			return
+		}
+		// deps.dev doesn't know a version that was taken down. It also
+		// doesn't know the newest ones yet, so the registry has the last word.
+		<-dates
+		f.versions(ctx, slices.DeleteFunc(slices.Clone(asked), func(pkg *inventory.Package) bool {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			return f.Infos[Key(pkg)].Known
+		}))
+		<-found
+	})
+	if !opts.wants(aboutNewest...) {
+		maps.DeleteFunc(direct, func(k registry.Key, _ bool) bool { return k.Eco == inventory.Go || !unlocked[k.Name] })
+	}
 	wg.Go(func() {
 		f.newest(ctx, asked, direct, &opts)
 		if opts.wants("upkeep.abandoned") {
@@ -307,7 +337,9 @@ func goQuery(version string) advisory.Query {
 	return advisory.Query{Eco: inventory.Go, Name: "stdlib", Version: version}
 }
 
-func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []string) {
+// vulns closes ready as soon as the vulnerabilities are there. The versions
+// that fix them follow.
+func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []string, ready chan struct{}) {
 	var qs []advisory.Query
 	for _, pkg := range asked {
 		qs = append(qs, Query(pkg))
@@ -326,6 +358,7 @@ func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []st
 	f.adv.Hit = nil
 	if err != nil {
 		f.fail(Vulns, err)
+		close(ready)
 		return
 	}
 	f.fail(Attacks, f.adv.Attacks)
@@ -336,6 +369,7 @@ func (f *Facts) vulns(ctx context.Context, asked []*inventory.Package, goes []st
 		}
 	}
 	f.Vulns = found
+	close(ready)
 	f.safe(ctx, found)
 }
 
@@ -380,7 +414,7 @@ func (f *Facts) safe(ctx context.Context, found map[advisory.Query][]*advisory.V
 	slices.SortFunc(open, func(a, b *state) int { return cmp.Compare(a.q.Name+"@"+a.q.Version, b.q.Name+"@"+b.q.Version) })
 	_ = httpx.Each(ctx, len(open), func(i int) error {
 		s := open[i]
-		s.releases, _ = f.Client.Releases(ctx, s.q.Eco, s.q.Name)
+		s.releases = f.Releases(ctx, s.q.Eco, s.q.Name)
 		return nil
 	})
 	for range 5 {
@@ -397,6 +431,7 @@ func (f *Facts) safe(ctx context.Context, found map[advisory.Query][]*advisory.V
 		}
 		again, err := f.adv.Check(ctx, qs)
 		if err != nil {
+			f.fail(Vulns, err)
 			return
 		}
 		for _, s := range open {
@@ -487,13 +522,16 @@ func (f *Facts) versions(ctx context.Context, asked []*inventory.Package) {
 		pkg := list[i]
 		v, err := f.Client.NPMVersion(ctx, pkg.Name, pkg.Version)
 		if errors.Is(err, httpx.ErrNotFound) {
-			_, err := f.Client.NPMVersion(ctx, pkg.Name, "latest")
+			newest, err := f.Client.NPMNewest(ctx, pkg.Name)
 			if err != nil && !errors.Is(err, httpx.ErrNotFound) {
 				f.fail(Versions, err)
 				return nil
 			}
 			f.mu.Lock()
 			f.Gone[pkg.ID()] = err != nil
+			if err == nil && f.Latest[pkg.Name] == nil {
+				f.Latest[pkg.Name] = &registry.NPMVersion{Name: pkg.Name, Version: newest}
+			}
 			f.mu.Unlock()
 			return nil
 		}
@@ -543,15 +581,17 @@ func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct m
 			f.mu.Unlock()
 			return nil
 		}
-		v, err := f.Client.NPMVersion(ctx, k.Name, cmp.Or(opts.Newest[k.Name], "latest"))
+		version, err := opts.Newest[k.Name], error(nil)
+		if version == "" {
+			version, err = f.Client.NPMNewest(ctx, k.Name)
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		switch {
 		case errors.Is(err, httpx.ErrNotFound):
 			f.Unknown[k.Name] = true
 		case err == nil:
-			f.Latest[k.Name] = v
-			latest = append(latest, registry.Key{Eco: inventory.NPM, Name: k.Name, Version: v.Version})
+			latest = append(latest, registry.Key{Eco: inventory.NPM, Name: k.Name, Version: version})
 		case f.Errors[Newest] == nil && !errors.Is(err, context.Canceled):
 			f.Errors[Newest] = err
 		}
@@ -559,11 +599,24 @@ func (f *Facts) newest(ctx context.Context, asked []*inventory.Package, direct m
 	})
 	infos, err := f.Client.Infos(ctx, latest)
 	f.fail(Dates, err)
-	f.mu.Lock()
-	for k, v := range infos {
-		f.Infos[k] = v
-	}
-	f.mu.Unlock()
+	_ = httpx.Each(ctx, len(latest), func(i int) error {
+		k := latest[i]
+		v := &registry.NPMVersion{Name: k.Name, Version: k.Version, Deprecated: infos[k].Deprecated, Repo: infos[k].Repo}
+		if !infos[k].Known { // deps.dev needs a while for the newest releases
+			if known, err := f.Client.NPMVersion(ctx, k.Name, k.Version); err == nil {
+				v = known
+			} else if !errors.Is(err, httpx.ErrNotFound) {
+				f.fail(Newest, err)
+			}
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if info, ok := infos[k]; ok {
+			f.Infos[k] = info
+		}
+		f.Latest[k.Name] = v
+		return nil
+	})
 }
 
 // Newest returns a package's newest version and its date.

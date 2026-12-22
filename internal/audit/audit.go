@@ -171,8 +171,18 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 	ready := func(f *facts.Facts) {
-		enrich(p, f)
-		in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f), Texts: texts})
+		look := func() {
+			enrich(p, f)
+			in.NPM, err1 = usage.AnalyzeNPM(ctx, p, tree, usage.Options{Bins: bins(f), Facts: known(f), Texts: texts})
+		}
+		look()
+		if f.Few {
+			for _, all := range []bool{false, true} {
+				if err1 == nil && f.Details(ctx, doubtful(in, f, all)) {
+					look()
+				}
+			}
+		}
 	}
 	in.Facts, err = facts.Collect(ctx, h, p, in.Graph, facts.Options{Private: opts.Private, Now: opts.Now, Offline: opts.Offline, Wants: func(rule string) bool { return on[rule] }, GoVersions: goes, Newest: newest, Ready: ready})
 	say(i18n.T("Reading the source code"))
@@ -216,6 +226,14 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 	coverPrivate(rep, in)
+	if err := in.Facts.Errors[facts.Advice]; err != nil && len(rep.Plan) > 0 {
+		why := scanner.Clean(err.Error())
+		if errors.Is(err, httpx.ErrOffline) {
+			why = i18n.T("PackGO is offline")
+		}
+		rep.Unconfirmed = i18n.Tf("not everything about the suggested versions could be looked up (%s), so the plan is not confirmed; run PackGO again later before you follow it", why)
+		rep.Notes = append(rep.Notes, rep.Unconfirmed)
+	}
 	stands := map[inventory.Stand][]string{}
 	for _, m := range p.Manifests {
 		if m.Lock != nil && m.Lock.Stand != 0 && m.Parent == nil {
@@ -330,6 +348,34 @@ func enrich(p *inventory.Project, f *facts.Facts) {
 			pkg.Bin = v.Bin
 		}
 	}
+}
+
+// doubtful lists the packages to ask the registry about before a vulnerable
+// one counts as unused: first the package itself, whose commands may be what
+// the project needs it for, then all, because one of them may ask for it as a
+// peer. Many lock files have the peers.
+func doubtful(in *rules.Input, f *facts.Facts, all bool) []*inventory.Package {
+	var out []*inventory.Package
+	for _, m := range in.Project.Manifests {
+		r := in.NPM[m]
+		if r == nil || r.Sources == 0 || m.Lock == nil {
+			continue
+		}
+		for _, d := range m.Deps {
+			u := r.Uses[d.Name]
+			if u == nil || d.Package == nil || d.Group == inventory.Dev || len(f.Vulns[facts.Query(d.Package)]) == 0 || len(in.Graph.Parents(d.Package)) > 0 {
+				continue
+			}
+			if !all && (u.Verdict == usage.Unused || u.Verdict == usage.Unclear) {
+				out = append(out, d.Package)
+			}
+			if all && u.Verdict == usage.Unused && !slices.ContainsFunc(m.Lock.Packages, func(pkg *inventory.Package) bool { return len(pkg.Peers) > 0 && f.NPM[pkg.ID()] == nil }) {
+				out = append(out, m.Lock.Packages...)
+				break
+			}
+		}
+	}
+	return out
 }
 
 func bins(f *facts.Facts) func(*inventory.Package) ([]string, bool) {

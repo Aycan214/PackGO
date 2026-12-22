@@ -236,6 +236,9 @@ func (r *run) buildOnly(pkg *inventory.Package) bool {
 // package needs it.
 func (r *run) unusedDirect(pkg *inventory.Package) bool {
 	ds := r.Graph.Direct(pkg)
+	if r.Facts.Few && r.Facts.Errors[facts.Advice] != nil && r.Facts.NPM[pkg.ID()] == nil {
+		return false // who else needs it is not known
+	}
 	return len(ds) > 0 && len(r.Graph.Parents(pkg)) == 0 && !slices.ContainsFunc(ds, func(d deps.Direct) bool {
 		if pkg.Ecosystem != inventory.NPM {
 			return true

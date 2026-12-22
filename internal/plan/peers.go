@@ -133,7 +133,7 @@ func (p *planner) askPeers(ids []string) {
 	got := make([]map[string]string, len(ids))
 	_ = httpx.Each(p.ctx, len(ids), func(i int) error {
 		at := strings.LastIndexByte(ids[i], '@')
-		if v, err := p.in.Facts.Client.NPMVersion(p.ctx, ids[i][:at], ids[i][at+1:]); err == nil {
+		if v := p.in.Facts.Version(p.ctx, ids[i][:at], ids[i][at+1:]); v != nil {
 			got[i] = v.PeerRanges
 		}
 		return nil
@@ -149,7 +149,7 @@ func (p *planner) askReleases(names []string) {
 	names = slices.Compact(names)
 	got := make([][]registry.Release, len(names))
 	_ = httpx.Each(p.ctx, len(names), func(i int) error {
-		got[i], _ = p.in.Facts.Client.Releases(p.ctx, inventory.NPM, names[i])
+		got[i] = p.in.Facts.Releases(p.ctx, inventory.NPM, names[i])
 		return nil
 	})
 	for i, n := range names {
@@ -205,7 +205,7 @@ func (p *planner) choices(u *unit) []string {
 		return nil
 	}
 	p.askReleases(names)
-	latest, _ := p.in.Facts.Newest(inventory.NPM, names[0])
+	latest := p.newest(inventory.NPM, names[0])
 	best := map[uint64]string{}
 	for _, r := range p.releases[names[0]] {
 		v, ok := semver.Parse(r.Version)

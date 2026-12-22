@@ -22,8 +22,12 @@ The first version.
   frameworks and generated code, to find packages that only unused files need.
 - Quick from the first run on: PackGO reads the source code while the public databases
   answer, asks each of them many things at once but only what the chosen checks need,
-  and keeps the answers for the next run. A service that says it is busy is left alone.
-  If it wants that for minutes, PackGO doesn't wait: the report says what is missing.
+  and keeps the answers for the next run. A scan for vulnerabilities alone asks the npm
+  registry only about versions that nobody else knows and about what the plan names.
+- A service that says it is busy is left alone and then asked more slowly. If it wants
+  minutes of rest, PackGO doesn't wait, and neither do other runs with the same cache.
+  The report says what is missing: without the npm registry the vulnerabilities are still
+  complete, but the versions in the plan are marked as not confirmed.
 - A priority from what is known about each vulnerability: attacks seen (CISA KEV),
   probability of one (EPSS), and whether the project uses the package at all. For
   Go, whether the vulnerable package is imported.

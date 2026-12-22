@@ -333,12 +333,20 @@ func (p *planner) malware(f *scanner.Finding, pkg *inventory.Package) {
 	}
 }
 
+func (p *planner) newest(eco inventory.Ecosystem, name string) string {
+	if eco == inventory.NPM {
+		return p.in.Facts.Current(p.ctx, name)
+	}
+	version, _ := p.in.Facts.Newest(eco, name)
+	return version
+}
+
 func (p *planner) deprecated(f *scanner.Finding, pkgs []*inventory.Package) {
 	if len(pkgs) == 0 {
 		return
 	}
 	eco := pkgs[0].Ecosystem
-	latest, _ := p.in.Facts.Newest(eco, f.Package.Name)
+	latest := p.newest(eco, f.Package.Name)
 	at := p.in.Graph.Direct(pkgs[0])
 	if len(at) == 0 {
 		return
