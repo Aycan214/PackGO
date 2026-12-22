@@ -197,9 +197,11 @@ type NPMManifest struct {
 	Scripts []Script
 	// PublishesCode: the package is made to be installed by others.
 	PublishesCode bool
-	Bin           []string
-	Workspaces    []string
-	Imports       []string // the "#name" keys of "imports"
+	// Closed: "exports" lists every file that others can import.
+	Closed     bool
+	Bin        []string
+	Workspaces []string
+	Imports    []string // the "#name" keys of "imports"
 	// Extra are strings elsewhere in package.json: settings of tools such as
 	// "jest" or "eslintConfig".
 	Extra []Mention

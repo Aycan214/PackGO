@@ -35,6 +35,9 @@ type Literal struct {
 	Line int
 }
 
+// Lines are the first and the last line of a part of a file.
+type Lines struct{ From, To int }
+
 // Unresolved is a require() or import() whose argument is computed.
 type Unresolved struct {
 	Line int
@@ -48,6 +51,9 @@ type File struct {
 	Strings    []Literal
 	Unresolved []Unresolved
 	Comments   []Literal
+	// Samples are the lines of texts that take several, such as code that the
+	// file writes somewhere else.
+	Samples []Lines
 	// Installed are paths into node_modules, as HTML and CSS use them.
 	Installed []Literal
 	JSX       bool // it has JSX, which the compiler turns into react calls
@@ -140,6 +146,7 @@ func (f *File) code(src string, line int) {
 			}
 		}
 	}
+	f.Samples = append(f.Samples, l.long...)
 	for _, c := range l.comments {
 		f.Comments = append(f.Comments, Literal{c.text, c.line})
 		if m := referenceTypes.FindStringSubmatch(c.text); m != nil {
@@ -299,6 +306,11 @@ func (f *File) walk(ts []token, used []bool) {
 				j += 2
 			}
 			call(j, Require)
+		case "module":
+			// declare module "x" says that x has no types, not that it is used.
+			if is(i-1, "declare") && i+1 < len(ts) && ts[i+1].kind == tString {
+				used[i+1] = true
+			}
 		case "define":
 			if !member {
 				j := i + 1

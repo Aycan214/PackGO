@@ -29,6 +29,13 @@ func ParseManifest(data []byte, file, dir string) *inventory.Manifest {
 	m.Version = root.Get("version").Text()
 	m.Private = root.Get("private").IsTrue()
 	n := m.NPM
+	if x := root.Get("exports"); x != nil {
+		n.Closed = true
+		for _, e := range x.Entries() {
+			n.Closed = n.Closed && !strings.Contains(e.Key, "*")
+		}
+		x.Walk(func(s string, _ int, _ bool) { n.Closed = n.Closed && !strings.Contains(s, "*") })
+	}
 	n.PackageManager = root.Get("packageManager").Text()
 	for _, key := range []string{"main", "module", "exports", "bin", "types", "typings", "browser", "files", "unpkg", "publishConfig"} {
 		if root.Get(key) != nil && !m.Private {

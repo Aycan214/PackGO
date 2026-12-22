@@ -65,6 +65,8 @@ type NPMVersion struct {
 	Deps    map[string]string `json:"deps,omitempty"`
 	License string            `json:"license,omitempty"`
 	Repo    string            `json:"repo,omitempty"` // "github.com/owner/name"
+	// Types: it has type declarations of its own.
+	Types bool `json:"types,omitempty"`
 }
 
 type npmAnswer struct {
@@ -80,6 +82,8 @@ type npmAnswer struct {
 	License    json.RawMessage                    `json:"license"`
 	Repository json.RawMessage                    `json:"repository"`
 	Gypfile    any                                `json:"gypfile"`
+	Types      any                                `json:"types"`
+	Typings    any                                `json:"typings"`
 	Dist       struct {
 		Integrity    string          `json:"integrity"`
 		Shasum       string          `json:"shasum"`
@@ -112,6 +116,11 @@ func reduceNPM(data []byte) ([]byte, error) {
 	}
 	if g, _ := a.Gypfile.(bool); g && v.InstallCode == "" {
 		v.InstallCode = "install: node-gyp rebuild"
+	}
+	for _, t := range []any{a.Types, a.Typings} {
+		if s, _ := t.(string); s != "" {
+			v.Types = true
+		}
 	}
 	v.Provenance = len(a.User.Trusted) > 0 && string(a.User.Trusted) != "null" || len(a.Dist.Attestations) > 0 && string(a.Dist.Attestations) != "null"
 	v.Bin = binNames(a.Bin, a.Name)
@@ -215,7 +224,7 @@ func (c *Client) NPMVersion(ctx context.Context, name, version string) (*NPMVers
 		ttl = fresh
 	}
 	var v NPMVersion
-	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Tag: "2", Reduce: reduceNPM}, &v)
+	err := c.H.GetJSON(ctx, httpx.Request{URL: "https://registry.npmjs.org/" + npmPath(name) + "/" + url.PathEscape(version), TTL: ttl, Tag: "3", Reduce: reduceNPM}, &v)
 	if err != nil {
 		return nil, err
 	}

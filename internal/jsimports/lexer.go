@@ -40,6 +40,8 @@ type lexer struct {
 	comments []comment
 	// braces holds, for every open ${ of a template, the depth of { in it.
 	braces []int
+	// long are the lines of template literals that take more than one.
+	long []Lines
 }
 
 func isIdentStart(c byte) bool {
@@ -178,6 +180,7 @@ func (l *lexer) template(start int, first bool) {
 		case '`':
 			text := l.src[l.pos:i]
 			l.pos = i + 1
+			l.lines(line)
 			if first {
 				l.emit(tTemplate, unescape(text), line)
 			}
@@ -188,6 +191,7 @@ func (l *lexer) template(start int, first bool) {
 					l.tokens = append(l.tokens, token{kind: tTemplate, text: unescape(l.src[l.pos:i]), line: line, open: true})
 				}
 				l.pos = i + 2
+				l.lines(line)
 				l.braces = append(l.braces, 0)
 				return
 			}
@@ -197,6 +201,12 @@ func (l *lexer) template(start int, first bool) {
 	// regular expression this lexer took for a division.
 	l.line = line
 	l.pos = start + 1
+}
+
+func (l *lexer) lines(from int) {
+	if l.line > from {
+		l.long = append(l.long, Lines{from, l.line})
+	}
 }
 
 var beforeRegex = map[string]bool{"return": true, "typeof": true, "case": true, "in": true, "of": true, "delete": true, "void": true, "throw": true, "new": true, "else": true, "do": true, "await": true, "yield": true, "instanceof": true, "default": true, "extends": true}
