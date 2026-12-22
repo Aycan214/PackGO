@@ -142,6 +142,14 @@ func (c *Client) Lookup(ctx context.Context, queries []Query) (map[Query][]*Vuln
 			modified[h.ID] = h.Modified
 		}
 	}
+	// The KEV list is large, so it comes while the records do.
+	var kev map[string]bool
+	var kevErr error
+	var wg sync.WaitGroup
+	if len(modified) > 0 {
+		wg.Go(func() { kev, kevErr = c.kev(ctx) })
+	}
+	defer wg.Wait()
 	records, err := c.records(ctx, modified)
 	if err != nil {
 		return nil, err
@@ -161,7 +169,18 @@ func (c *Client) Lookup(ctx context.Context, queries []Query) (map[Query][]*Vuln
 	if err := c.rate(ctx, out); err != nil {
 		return nil, err
 	}
-	return out, nil
+	wg.Wait()
+	for _, vs := range out {
+		for _, v := range vs {
+			for _, id := range v.CVEs() {
+				v.KEV = v.KEV || kev[id]
+				if kevErr != nil {
+					c.Attacks = kevErr
+				}
+			}
+		}
+	}
+	return out, ctx.Err()
 }
 
 // ids asks which records match each query.
@@ -427,9 +446,9 @@ func applies(q Query, r *record) (fixed string, imports []GoImport) {
 	return fixed, imports
 }
 
-// rate adds what the found records don't say: severities from aliases, the
-// KEV list and EPSS. Without KEV and EPSS the result is still right, only
-// less precise. A failure of KEV goes to Attacks; that of EPSS stands in the
+// rate adds what the found records don't say: severities from aliases and
+// EPSS. Without EPSS, or the KEV list, the result is still right, only less
+// precise. A failure of KEV goes to Attacks; that of EPSS stands in the
 // client's statistics, because no rule depends on it.
 func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 	var open []*Vuln
@@ -444,6 +463,11 @@ func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 			}
 			cves = append(cves, v.CVEs()...)
 		}
+	}
+	var epss map[string]float64
+	var wg sync.WaitGroup
+	if len(cves) > 0 {
+		wg.Go(func() { epss, _ = c.epss(ctx, cves) })
 	}
 	err := httpx.Each(ctx, len(open), func(i int) error {
 		v := open[i]
@@ -466,21 +490,13 @@ func (c *Client) rate(ctx context.Context, all map[Query][]*Vuln) error {
 		}
 		return nil
 	})
+	wg.Wait()
 	if err != nil {
 		return err
 	}
-	if len(cves) == 0 {
-		return nil
-	}
-	kev, err := c.kev(ctx)
-	if err != nil {
-		c.Attacks = err
-	}
-	epss, _ := c.epss(ctx, cves)
 	for _, vs := range all {
 		for _, v := range vs {
 			for _, id := range v.CVEs() {
-				v.KEV = v.KEV || kev[id]
 				v.EPSS = max(v.EPSS, epss[id])
 			}
 		}
@@ -494,7 +510,7 @@ func (c *Client) kev(ctx context.Context) (map[string]bool, error) {
 	// The same list in CISA's repository and on its website, which some
 	// networks can't reach.
 	for _, at := range []string{"https://raw.githubusercontent.com/cisagov/kev-data/main/known_exploited_vulnerabilities.json", "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"} {
-		if err = c.H.GetJSON(ctx, httpx.Request{URL: at, TTL: 12 * time.Hour, Reduce: func(data []byte) ([]byte, error) {
+		if err = c.H.GetJSON(ctx, httpx.Request{URL: at, TTL: 12 * time.Hour, Patience: 25 * time.Second, Reduce: func(data []byte) ([]byte, error) {
 			var a struct{ Vulnerabilities []struct{ CVEID string } }
 			if err := json.Unmarshal(data, &a); err != nil {
 				return nil, err
@@ -527,7 +543,7 @@ func (c *Client) epss(ctx context.Context, cves []string) (map[string]float64, e
 	var mu sync.Mutex
 	err := httpx.Each(ctx, len(chunks), func(i int) error {
 		var a struct{ Data []struct{ CVE, EPSS string } }
-		if err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.first.org/data/v1/epss?cve=" + strings.Join(chunks[i], ","), TTL: 24 * time.Hour}, &a); err != nil {
+		if err := c.H.GetJSON(ctx, httpx.Request{URL: "https://api.first.org/data/v1/epss?cve=" + strings.Join(chunks[i], ","), TTL: 24 * time.Hour, Patience: 12 * time.Second}, &a); err != nil {
 			return err
 		}
 		mu.Lock()

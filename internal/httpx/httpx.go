@@ -108,6 +108,7 @@ func New(o Options) *Client {
 		t := http.DefaultTransport.(*http.Transport).Clone()
 		t.MaxIdleConnsPerHost, t.MaxConnsPerHost = parallel, parallel
 		t.ResponseHeaderTimeout = 12 * time.Second
+		t.TLSHandshakeTimeout = 6 * time.Second
 		rt = t
 	}
 	c := &Client{offline: o.Offline, dir: dir, slots: make(chan struct{}, parallel), now: time.Now, pause: 300 * time.Millisecond, stats: map[string]*Stat{}, failed: map[string]int{}}
@@ -156,6 +157,9 @@ type Request struct {
 	Accept string
 	// TTL is how long an answer may be reused.
 	TTL time.Duration
+	// Patience is the most time to spend on it, all tries together, if the
+	// result is worth less than the wait. 0 is no limit of its own.
+	Patience time.Duration
 	// Max limits the size of the answer.
 	Max int64
 	// Reduce turns a large answer into the part that is worth keeping.
@@ -205,7 +209,12 @@ func (c *Client) Do(ctx context.Context, r Request) ([]byte, error) {
 	if before != nil {
 		return nil, before
 	}
-	data, err := c.fetch(ctx, r)
+	mine, cancel := ctx, func() {}
+	if r.Patience > 0 {
+		mine, cancel = context.WithTimeout(ctx, r.Patience)
+	}
+	data, err := c.fetch(mine, r)
+	cancel()
 	if ctx.Err() == nil {
 		c.count(u.Host, func(*Stat) {
 			if c.failed[u.Host]++; err == nil || errors.Is(err, ErrNotFound) {

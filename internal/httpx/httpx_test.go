@@ -141,3 +141,19 @@ func TestGoProxyFetchesNothing(t *testing.T) {
 		t.Error("the header belongs on requests to the Go proxy, and only there")
 	}
 }
+
+// A service that only adds detail must not hold up the scan.
+func TestPatience(t *testing.T) {
+	c := New(Options{Dir: "off", Transport: fake(func(r *http.Request) (int, string, http.Header) {
+		<-r.Context().Done()
+		return 503, "", nil
+	})})
+	began := time.Now()
+	_, err := c.Do(t.Context(), Request{URL: "https://api.first.org/x", Patience: 50 * time.Millisecond})
+	if err == nil || time.Since(began) > 5*time.Second {
+		t.Errorf("got %v after %s", err, time.Since(began))
+	}
+	if s := c.Stats(); len(s) != 1 || s[0].Err == nil {
+		t.Errorf("the failure is not in the statistics: %+v", s)
+	}
+}
