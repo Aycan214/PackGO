@@ -59,7 +59,7 @@ unused() { # unused SET [HOW MANY]: the first projects of the set, or all of the
   done
   docker run --rm "${volumes[@]}" -v "$work/bin:/bin2:ro" -v packgo-bench-cache:/cache packgo-bench-node sh /bench/unused/tools.sh "$set_" "$r" packgo &
   wait
-  docker run --rm --network none "${volumes[@]}" python:3.13-slim python -B /bench/unused/evidence.py "$set_" "$r" "$r.evidence.json"
+  docker run --rm --network none "${volumes[@]}" python:3.13-slim python -B /bench/unused/evidence.py "$set_" "$r" "$r.evidence.json" >/dev/null
   python -B unused/score.py "$set_" "$work/unused-$set_" "$work/unused-$set_.evidence.json" "unused/judged-$set_.json" packgo | tee "$work/unused-$set_.score.txt"
 }
 

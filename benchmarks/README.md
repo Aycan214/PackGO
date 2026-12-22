@@ -37,9 +37,9 @@ That gave 77 lock files.
 - **The one that isn't in the labels** is real. It is in a part of a project without a
   lock file, where PackGO works out what an install would bring. The labels only know
   lock files.
-- **Built-in audits:** `npm audit`, `pnpm audit` and `yarn npm audit` found 1,192 of
-  the 1,194 npm entries in the lock files that they could read. They gave no result
-  for 20 others with 492 entries; 18 of those belong to Yarn 1, which has a command of
+- **Built-in audits:** `npm audit`, `pnpm audit` and `yarn npm audit` found 1,224 of
+  the 1,226 npm entries in the lock files that they could read. They gave no result
+  for 19 others with 460 entries; 18 of those belong to Yarn 1, which has a command of
   its own that we didn't run.
 
 ## The two sets before it
@@ -172,7 +172,8 @@ Docker, Go, Python and Git are enough:
 benchmarks/run.sh known fresh                     # the 32 new projects, all tools
 benchmarks/run.sh known held-out packgo trivy     # the tools you name
 benchmarks/run.sh malware
-benchmarks/run.sh unused held-out                 # installs the projects' packages, takes about an hour
+benchmarks/run.sh unused held-out 5               # the first five projects, about five minutes
+benchmarks/run.sh unused held-out                 # all of them, about an hour
 python benchmarks/charts.py                       # draws the pictures from results.json
 ```
 
