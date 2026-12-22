@@ -8,6 +8,7 @@ package usage
 
 import (
 	"context"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -60,6 +61,10 @@ type Use struct {
 	on    string
 	// leaned is what it leaned on, before that turned out to be unused.
 	leaned string
+	// carries is a package that the project uses without listing it, and that
+	// only packages without a use of their own bring along.
+	carries   string
+	carriesAt Place
 	// shadow is an import of its name that loads a module of Node.js instead.
 	shadow Place
 	// Mentions are places that name it without clearly using it.
@@ -131,10 +136,14 @@ type analysis struct {
 	users    map[string]map[*inventory.Manifest]bool
 	// links are the parts of the project whose files another part imports by
 	// path; from nil if a path alias leads out of its folder.
-	links   map[*inventory.Manifest]map[*inventory.Manifest]bool
-	byName  map[string]*inventory.Manifest
-	styles  map[string]bool // kinds of style sheets that something names
-	sources int             // code files read in the whole project
+	links  map[*inventory.Manifest]map[*inventory.Manifest]bool
+	byName map[string]*inventory.Manifest
+	styles map[string]bool // kinds of style sheets that something names
+	// carried are the packages of the lock file that a part of the project
+	// uses without listing them.
+	carried map[*inventory.Manifest]map[string]Place
+	brought lockedNames
+	sources int // code files read in the whole project
 }
 
 // index speeds up the questions asked for every string of every file.
@@ -202,6 +211,7 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 			}
 		}
 	}
+	a.nameLocked()
 	for _, f := range t.Files {
 		for d := f.Path; d != "" && d != "."; d = path.Dir(d) {
 			base := path.Base(d)
@@ -258,9 +268,15 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 		r.Gone = goneFor(m, gone)
 		a.decide(r)
 	}
+	if a.carriers() {
+		for _, r := range a.results {
+			a.decide(r)
+		}
+	}
 	if err := a.echoes(ctx); err != nil {
 		return nil, err
 	}
+	a.settle()
 	if err := a.idle(ctx, files); err != nil {
 		return nil, err
 	}
@@ -301,6 +317,16 @@ func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
 			}
 		}
 	}
+	wide := maps.Clone(names) // in settings also what the lock file knows
+	for name := range a.locked {
+		wide[name] = true
+	}
+	for b := range a.brought.bins {
+		wide[b] = true
+	}
+	for s := range a.brought.shorts {
+		wide[s] = true
+	}
 	var wg sync.WaitGroup
 	next := make(chan int)
 	for range 4 {
@@ -318,7 +344,11 @@ func (a *analysis) scan(ctx context.Context) ([]*scanned, error) {
 						s.code.Keys = nil // names of anything
 					}
 				} else {
-					s.words = findWords(string(data), names)
+					look := names
+					if s.kind == kindConfig || s.kind == kindShell {
+						look = wide
+					}
+					s.words = findWords(string(data), look)
 				}
 				out[i] = s
 			}
@@ -586,6 +616,8 @@ func (a *analysis) literal(ms []*inventory.Manifest, text string, p Place, confi
 			} else {
 				note(&u.Mentions, p)
 			}
+		} else if config {
+			a.carry(ms, name, p)
 		}
 	}
 	if !config {
@@ -612,6 +644,13 @@ func (a *analysis) literal(ms []*inventory.Manifest, text string, p Place, confi
 			}
 		}
 	}
+	for _, f := range forms {
+		for _, s := range a.brought.shorts[f] {
+			if strings.Contains(where, s.tool) {
+				a.carry(ms, s.name, p)
+			}
+		}
+	}
 }
 
 // command looks at a word of a command line.
@@ -630,6 +669,10 @@ func (a *analysis) command(ms []*inventory.Manifest, w string, p Place) {
 	}
 	if u := a.binOwner(ms, w); u != nil {
 		u.other(p, "command")
+	} else {
+		for _, name := range a.brought.bins[w] {
+			a.carry(ms, name, p)
+		}
 	}
 	if u := a.use(ms, jsimports.PackageOf(w)); u != nil {
 		u.other(p, "command")
@@ -720,6 +763,7 @@ func (a *analysis) missing(all map[*inventory.Manifest]map[string]*Missing, ms [
 	if a.aliases[name] || a.aliases[first] || a.madeUp(ms, name) {
 		return
 	}
+	a.carry(ms, name, p)
 	m := ms[0]
 	if all[m] == nil {
 		all[m] = map[string]*Missing{}
@@ -934,6 +978,12 @@ func (a *analysis) peerOf(m *inventory.Manifest, name string) string {
 // as unused as they are, so it takes several rounds.
 func (a *analysis) decide(r *Result) {
 	idle := map[string]bool{}
+	for _, u := range r.Uses {
+		if u.leaned != "" { // from an earlier time
+			u.Leans, u.on, u.leaned = LeansPeer, u.leaned, ""
+		}
+	}
+	a.leaning(r, nil)
 	for {
 		a.verdicts(r, idle)
 		n := len(idle)
@@ -975,6 +1025,8 @@ func (a *analysis) verdicts(r *Result, idle map[string]bool) {
 			set(Unclear, "%s expects it from the project it is installed in, so it may be here for that", a.peerOf(r.Manifest, name))
 		case d.Source == inventory.FromProject || a.own[d.Real]:
 			set(Unclear, "it is another package of this project; it may be listed so that it gets built first")
+		case u.carries != "":
+			set(Unclear, "%s uses %s, which the project does not list; this package brings it along", u.carriesAt.File, u.carries)
 		case len(u.Mentions) > 0:
 			set(Unclear, "%s names it, but not as an import", u.Mentions[0].File)
 		case u.shadow.File != "":

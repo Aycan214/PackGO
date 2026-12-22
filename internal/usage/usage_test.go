@@ -9,7 +9,7 @@ import (
 	"github.com/Aycan214/packgo/internal/project"
 )
 
-func analyze(t *testing.T, files map[string]string) *Result {
+func analyzeAll(t *testing.T, files map[string]string) map[string]*Result {
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range files {
@@ -29,12 +29,23 @@ func analyze(t *testing.T, files map[string]string) *Result {
 	if err != nil {
 		t.Fatal(err)
 	}
+	all := map[string]*Result{}
 	for m, r := range res {
-		if m.Dir == "" || len(res) == 1 {
+		all[m.Dir] = r
+	}
+	return all
+}
+
+// analyze returns the result for the root, or for the only package there is.
+func analyze(t *testing.T, files map[string]string) *Result {
+	t.Helper()
+	all := analyzeAll(t, files)
+	for dir, r := range all {
+		if dir == "" || len(all) == 1 {
 			return r
 		}
 	}
-	t.Fatal("no result")
+	t.Fatal("no package.json was read")
 	return nil
 }
 
@@ -313,5 +324,53 @@ func TestNeededByTheTool(t *testing.T) {
 		if u := r.Uses[name]; u.Verdict != want {
 			t.Errorf("%s: verdict %d (%s), want %d", name, u.Verdict, u.Reason, want)
 		}
+	}
+}
+
+// The settings of ESLint name packages that only another one brings along.
+func TestBringsAlongWhatIsUsed(t *testing.T) {
+	lock := `{"lockfileVersion": 3, "packages": {"": {"name": "t", "dependencies": {"typescript-eslint": "8", "left-pad": "1", "tool": "1", "helper": "1"}},
+		"node_modules/typescript-eslint": {"version": "8.0.0", "dependencies": {"@typescript-eslint/parser": "8", "@typescript-eslint/eslint-plugin": "8"}},
+		"node_modules/@typescript-eslint/parser": {"version": "8.0.0"},
+		"node_modules/@typescript-eslint/eslint-plugin": {"version": "8.0.0"},
+		"node_modules/tool": {"version": "1.0.0", "dependencies": {"deep": "1"}},
+		"node_modules/deep": {"version": "1.0.0", "bin": {"deepen": "x.js"}},
+		"node_modules/helper": {"version": "1.0.0"},
+		"node_modules/left-pad": {"version": "1.0.0"}}}`
+	for name, c := range map[string]struct {
+		file, text string
+		script     string
+		pkg        string
+		want       Verdict
+	}{
+		"parser":            {".eslintrc", `{"parser": "@typescript-eslint/parser"}`, "", "typescript-eslint", Unclear},
+		"plugin in short":   {".eslintrc", `{"extends": ["plugin:@typescript-eslint/recommended"]}`, "", "typescript-eslint", Unclear},
+		"import":            {"a.js", "import 'deep'", "", "tool", Unclear},
+		"command":           {"a.js", "", "deepen --all", "tool", Unclear},
+		"nothing uses that": {"a.js", "", "", "tool", Unused},
+		"another package":   {"a.js", "import 'deep'", "", "left-pad", Unused},
+	} {
+		r := analyze(t, map[string]string{
+			"package.json":      `{"name": "t", "private": true, "scripts": {"x": "` + c.script + `"}, "dependencies": {"typescript-eslint": "8", "left-pad": "1", "tool": "1", "helper": "1"}}`,
+			"package-lock.json": lock,
+			"b.js":              "",
+			c.file:              c.text,
+		})
+		if u := r.Uses[c.pkg]; u.Verdict != c.want {
+			t.Errorf("%s: verdict %d (%s %v), want %d", name, u.Verdict, u.Reason, u.Args, c.want)
+		}
+	}
+}
+
+// Tests write files into a template, and those files need its packages.
+func TestTestsWriteIntoATemplate(t *testing.T) {
+	u := analyzeAll(t, map[string]string{
+		"package.json":            `{"name": "tests", "private": true, "workspaces": ["template"], "devDependencies": {"left-pad": "1"}}`,
+		"some-test.ts":            "write('a.js', `import 'left-pad'; `)",
+		"template/package.json":   `{"name": "template", "private": true, "dependencies": {"left-pad": "1"}}`,
+		"template/vite.config.js": "",
+	})["template"].Uses["left-pad"]
+	if u.Verdict != Unclear {
+		t.Errorf("verdict %d (%s), want %d", u.Verdict, u.Reason, Unclear)
 	}
 }
