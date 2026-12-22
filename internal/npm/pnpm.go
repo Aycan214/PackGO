@@ -96,17 +96,6 @@ func (b *builder) pnpm(data []byte) error {
 	} else {
 		importer("", root)
 	}
-	for _, e := range yamlEntries(yamlGet(root, "overrides")) {
-		if b.lock.Overrides == nil {
-			b.lock.Overrides = map[string]bool{}
-		}
-		key := e.key
-		if i := strings.LastIndexByte(key, '>'); i >= 0 {
-			key = key[i+1:]
-		}
-		name, _ := splitID(key)
-		b.lock.Overrides[name] = true
-	}
 	return nil
 }
 

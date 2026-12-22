@@ -96,8 +96,6 @@ type Lockfile struct {
 	// Importers maps a manifest's folder ("" is the root) to the package each
 	// declared name resolves to.
 	Importers map[string]map[string]Resolution
-	// Overrides are the names whose version the project forces.
-	Overrides map[string]bool
 }
 
 // Resolution is what a declared dependency was locked to.
@@ -139,6 +137,43 @@ type Manifest struct {
 	Parent *Manifest
 	NPM    *NPMManifest
 	Go     *GoManifest
+	// OtherLocks are further lock files in the same folder, which PackGO
+	// does not read because the package manager in use ignores them.
+	OtherLocks []string
+	// Settings of the package manager; members share those of their root.
+	Settings *Settings
+}
+
+// Settings are the package manager settings that matter for safety, from
+// .npmrc, .yarnrc.yml, pnpm-workspace.yaml and bunfig.toml.
+type Settings struct {
+	// Registry is the default registry's address, "" for the public one.
+	Registry string
+	// Scopes maps "@scope" to its registry.
+	Scopes map[string]string
+	// Cooldown says where a minimum release age is set, "" if nowhere.
+	Cooldown string
+	// AllowsScripts names the packages that may run install scripts.
+	AllowsScripts map[string]bool
+	// Catalogs maps "catalog:name" to ranges by package ("catalog:" is the
+	// default one).
+	Catalogs map[string]map[string]string
+	// Members are the folders of a workspace, as patterns.
+	Members []string
+}
+
+// PublicRegistry reports whether a package of this name comes from the
+// public npm registry.
+func (s *Settings) PublicRegistry(name string) bool {
+	reg := ""
+	if s != nil {
+		reg = s.Registry
+		if scope, _, ok := strings.Cut(name, "/"); ok && s.Scopes[scope] != "" {
+			reg = s.Scopes[scope]
+		}
+	}
+	reg = strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(reg, "https://"), "http://"), "/")
+	return reg == "" || reg == "registry.npmjs.org" || reg == "registry.yarnpkg.com"
 }
 
 // NPMManifest holds what only a package.json has.
@@ -157,6 +192,15 @@ type NPMManifest struct {
 	PackageManager string
 	// Bundled names the dependencies packed into the published archive.
 	Bundled []string
+	// Overrides are the versions the project forces on packages, from
+	// "overrides", "resolutions" and "pnpm.overrides".
+	Overrides []Override
+}
+
+// Override forces the version of a package, wherever it is used.
+type Override struct {
+	Name, Range string
+	Line        int
 }
 
 // Script is one entry of "scripts".
@@ -211,6 +255,8 @@ type Project struct {
 	Locks     []*Lockfile
 	// Skipped are manifests in folders that hold examples or test data.
 	Skipped []string
+	// Work lists the module paths of a go.work file, which use each other.
+	Work []string
 }
 
 // Packages returns every distinct package version of an ecosystem, sorted.

@@ -122,18 +122,7 @@ func (b *builder) bun(data []byte) error {
 		}
 		b.lock.Importers[w.Key] = imp
 	}
-	b.overrides(root.Get("overrides"))
 	return nil
-}
-
-func (b *builder) overrides(n *jsontree.Node) {
-	for _, e := range n.Entries() {
-		if b.lock.Overrides == nil {
-			b.lock.Overrides = map[string]bool{}
-		}
-		name, _ := splitID(e.Key)
-		b.lock.Overrides[name] = true
-	}
 }
 
 // parentKey drops the last package name of a path such as "a/@b/c".

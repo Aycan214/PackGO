@@ -64,6 +64,10 @@ func ParseManifest(data []byte, file, dir string) *inventory.Manifest {
 		n.Bundled = append(n.Bundled, root.Get(key).Strings()...)
 	}
 
+	for _, o := range []*jsontree.Node{root.Get("resolutions"), root.Get("overrides"), root.Get("pnpm").Get("overrides")} {
+		addOverrides(n, o)
+	}
+
 	byName := map[string]*inventory.Dependency{}
 	for _, g := range []inventory.Group{inventory.Prod, inventory.Optional, inventory.Dev, inventory.Peer} {
 		for _, e := range root.Get(string(g)).Entries() {
@@ -99,6 +103,33 @@ func ParseManifest(data []byte, file, dir string) *inventory.Manifest {
 		})
 	}
 	return m
+}
+
+// addOverrides reads "resolutions" and "overrides". Keys can name a parent
+// too ("a/b", "**/b", "a>b") and npm nests them; what counts is the package
+// whose version is forced.
+func addOverrides(m *inventory.NPMManifest, n *jsontree.Node) {
+	for _, e := range n.Entries() {
+		key := e.Key
+		if i := strings.LastIndexByte(key, '>'); i > 0 && key[i-1] != '@' {
+			key = key[i+1:]
+		}
+		name, _ := splitID(strings.TrimSpace(key))
+		parts := strings.Split(name, "/")
+		if k := len(parts); k >= 2 && strings.HasPrefix(parts[k-2], "@") {
+			name = parts[k-2] + "/" + parts[k-1]
+		} else {
+			name = parts[k-1]
+		}
+		if e.Value.IsObject() {
+			if self := e.Value.Get("."); self != nil {
+				m.Overrides = append(m.Overrides, inventory.Override{Name: name, Range: self.Text(), Line: e.Line})
+			}
+			addOverrides(m, e.Value)
+		} else if name != "." && name != "" {
+			m.Overrides = append(m.Overrides, inventory.Override{Name: name, Range: e.Value.Text(), Line: e.Line})
+		}
+	}
 }
 
 // setRange stores a version range and what kind of source it names.

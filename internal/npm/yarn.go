@@ -122,9 +122,20 @@ func (b *builder) classic(src string, manifests []*inventory.Manifest) error {
 	if !seen && strings.TrimSpace(src) != "" {
 		return errors.New("this is not a yarn.lock")
 	}
+	forced := map[string][]string{}
+	for _, m := range manifests {
+		for _, o := range m.NPM.Overrides {
+			forced[o.Name] = append(forced[o.Name], o.Range)
+		}
+	}
 	for _, e := range entries {
 		for _, d := range e.deps {
 			d.To = byPattern[d.Name+"@"+d.Range]
+			for _, r := range forced[d.Name] { // "resolutions" in package.json
+				if d.To == nil {
+					d.To = byPattern[d.Name+"@"+r]
+				}
+			}
 			addEdge(e.pkg, d)
 		}
 	}
@@ -326,8 +337,13 @@ func (b *builder) berry(data []byte, manifests []*inventory.Manifest) error {
 		dn, _ := splitID(descriptors[0])
 		byName[dn] = append(byName[dn], p)
 	}
-	// find looks a range up. "resolutions" in package.json can replace a
-	// range, so with a single version of that name there is no doubt either.
+	forced := map[string][]string{}
+	for _, m := range manifests {
+		for _, o := range m.NPM.Overrides {
+			forced[o.Name] = append(forced[o.Name], o.Range)
+		}
+	}
+	// find looks a range up. "resolutions" in package.json can replace it.
 	find := func(name, rng string) (*inventory.Package, string) {
 		for _, d := range []string{name + "@" + rng, name + "@npm:" + rng} {
 			if p := byDescriptor[d]; p != nil {
@@ -337,8 +353,21 @@ func (b *builder) berry(data []byte, manifests []*inventory.Manifest) error {
 				return nil, "link:" + f
 			}
 		}
+		for _, o := range forced[name] {
+			for _, d := range []string{name + "@" + o, name + "@npm:" + o} {
+				if p := byDescriptor[d]; p != nil {
+					return p, ""
+				}
+			}
+		}
 		if l := byName[name]; len(l) == 1 {
 			return l[0], ""
+		} else if len(l) == 0 {
+			for d, f := range local { // a resolution can point to a folder
+				if n, _ := splitID(d); n == name {
+					return nil, "link:" + f
+				}
+			}
 		}
 		return nil, ""
 	}
