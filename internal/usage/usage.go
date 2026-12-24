@@ -176,6 +176,10 @@ type analysis struct {
 	flat map[*inventory.Manifest]bool
 	// subpaths are the parts of a package that the project imports.
 	subpaths map[string]string
+	// lent are the files of the project from which the settings of other
+	// packages come, takes the packages that settings load. See lent.go.
+	lent  map[string]map[*inventory.Manifest]bool
+	takes []taken
 }
 
 // index speeds up the questions asked for every string of every file.
@@ -209,7 +213,7 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	if texts == nil {
 		texts = NewTexts(t)
 	}
-	a := &analysis{Texts: texts, p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, links: map[*inventory.Manifest]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}, signs: map[string][]string{}, kinds: map[string]bool{}, flat: map[*inventory.Manifest]bool{}, subpaths: map[string]string{}, outward: map[*inventory.Manifest]map[string][]*inventory.Manifest{}}
+	a := &analysis{Texts: texts, p: p, t: t, opts: opts, byDir: map[string]*inventory.Manifest{}, results: map[*inventory.Manifest]*Result{}, own: map[string]bool{}, skipped: map[string]bool{}, bases: map[string]bool{}, aliases: map[string]bool{}, locked: map[string]*inventory.Package{}, index: map[*inventory.Manifest]*index{}, anywhere: map[string]Place{}, styles: map[string]bool{}, users: map[string]map[*inventory.Manifest]bool{}, links: map[*inventory.Manifest]map[*inventory.Manifest]bool{}, byName: map[string]*inventory.Manifest{}, signs: map[string][]string{}, kinds: map[string]bool{}, flat: map[*inventory.Manifest]bool{}, subpaths: map[string]string{}, lent: map[string]map[*inventory.Manifest]bool{}, outward: map[*inventory.Manifest]map[string][]*inventory.Manifest{}}
 	for _, m := range p.Manifests {
 		if m.Ecosystem != inventory.NPM || m.Problem != "" {
 			continue
@@ -300,6 +304,7 @@ func AnalyzeNPM(ctx context.Context, p *inventory.Project, t *project.Tree, opts
 	for _, s := range files {
 		a.file(s, missing)
 	}
+	a.lend(files)
 	for _, m := range p.Manifests {
 		if r := a.results[m]; r != nil {
 			a.manifest(r)
@@ -804,28 +809,39 @@ func (a *analysis) literal(ms []*inventory.Manifest, text string, p Place, confi
 		}
 		return
 	}
-	text = strings.TrimPrefix(text, "plugin:")
 	where = strings.ToLower(where)
-	// "react", "react/recommended", "@scope/name/rule"
-	forms := []string{text}
-	for i := 0; i < len(text) && len(forms) < 4; i++ {
-		if text[i] == '/' {
-			forms = append(forms, text[:i])
-		}
-	}
 	for _, m := range ms {
-		for _, f := range forms {
-			for _, s := range a.index[m].shorts[f] {
-				if strings.Contains(where, s.tool) {
-					s.use.other(p, "config")
-				}
-			}
-		}
+		a.short(m, text, p, where)
 	}
-	for _, f := range forms {
+	for _, f := range forms(text) {
 		for _, s := range a.brought.shorts[f] {
 			if strings.Contains(where, s.tool) {
 				a.carry(ms, s.name, p)
+			}
+		}
+	}
+}
+
+// forms are the names that can be meant by "react", "react/recommended",
+// "plugin:react/recommended" and "@scope/name/rule".
+func forms(text string) []string {
+	text = strings.TrimPrefix(text, "plugin:")
+	out := []string{text}
+	for i := 0; i < len(text) && len(out) < 4; i++ {
+		if text[i] == '/' {
+			out = append(out, text[:i])
+		}
+	}
+	return out
+}
+
+// short looks for packages of m that a tool knows under a shorter name.
+func (a *analysis) short(m *inventory.Manifest, text string, p Place, where string) {
+	where = strings.ToLower(where)
+	for _, f := range forms(text) {
+		for _, s := range a.index[m].shorts[f] {
+			if strings.Contains(where, s.tool) {
+				s.use.other(p, "config")
 			}
 		}
 	}

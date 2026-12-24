@@ -118,6 +118,8 @@ var habits = []habit{
 	// Tests
 	{names: names("jsdom"), with: []string{"vitest", "@angular/build"}, signs: []string{"jsdom"}, sure: true},
 	{names: names("happy-dom"), with: []string{"vitest", "@angular/build"}, signs: []string{"happy-dom"}, sure: true},
+	{names: names("vitest"), with: []string{"@angular/build", "@nx/angular"}, signs: []string{":unit-test"}, where: angularFile, sure: true},
+	{names: names("jsdom", "happy-dom"), with: []string{"vitest"}, signs: []string{":unit-test"}, where: angularFile, sure: true},
 	{names: names("playwright", "webdriverio", "@vitest/browser", "@vitest/browser-playwright"), with: []string{"vitest", "@angular/build"}, signs: []string{"browser"}, where: viteSettings, sure: true},
 	{names: names("@vitest/ui"), with: []string{"vitest"}, signs: []string{"--ui", "ui:"}, where: viteSettings, sure: true},
 	{names: names("@vitest/coverage-v8", "@vitest/coverage-istanbul", "@vitest/coverage-c8"), with: []string{"vitest", "@angular/build"}, signs: []string{"coverage"}, where: viteSettings, sure: true},
@@ -134,6 +136,7 @@ var habits = []habit{
 	{names: names("@swc-node/register", "@swc/core", "ts-node", "tsconfig-paths"), with: []string{"nx"}, own: true},
 	{names: names("@typescript-eslint/eslint-plugin", "@typescript-eslint/parser"), with: []string{"@nx/eslint-plugin", "@nrwl/eslint-plugin-nx"}, sure: true, own: true, unless: flatConfig},
 	{names: names("eslint-config-prettier"), with: []string{"@nx/eslint-plugin", "@nrwl/eslint-plugin-nx"}, sure: true, own: true},
+	{names: names("oxlint-tsgolint"), with: []string{"oxlint", "vite-plus"}, signs: []string{"--type-aware", "--type-check", "typeAware", "typeCheck"}, sure: true},
 	// Build tools
 	{names: names("terser"), with: []string{"vite"}, signs: []string{`"terser"`, `'terser'`}, where: viteSettings, sure: true},
 	{names: names("lightningcss"), with: []string{"vite"}, signs: []string{`"lightningcss"`, `'lightningcss'`}, where: viteSettings, sure: true},
@@ -249,8 +252,7 @@ func (a *analysis) says(m *inventory.Manifest, words []string, where *regexp.Reg
 			if where != nil && !where.MatchString(f) {
 				continue
 			}
-			ms, _ := a.owners(f)
-			if m.Dir == "" || strings.HasPrefix(f, m.Dir+"/") || len(ms) > 0 && above(ms[0], m) || len(ms) == 0 {
+			if a.concerns(f, m) {
 				return f
 			}
 		}
@@ -331,6 +333,11 @@ func (a *analysis) loaded(m *inventory.Manifest, u *Use, idle map[string]bool) h
 		if len(h.signs) > 0 {
 			f := a.says(m, h.words(name), h.where)
 			if f == "" {
+				if by != nil && h.sure && maybe.Reason == "" {
+					if from := a.unseen(m, by.Name, idle); from != "" {
+						maybe = hint{Reason: "settings of %s come from %s, and that may turn it on", args: []any{by.Name, from}}
+					}
+				}
 				continue
 			}
 			x.at = Place{File: strings.TrimSuffix(f, scriptsOf)}
@@ -348,6 +355,9 @@ func (a *analysis) loaded(m *inventory.Manifest, u *Use, idle map[string]bool) h
 	}
 	if maybe.Reason != "" {
 		return maybe
+	}
+	if x := a.partFor(m, name, idle); x.on != "" {
+		return x
 	}
 	self := func(tool string) hint {
 		return hint{Reason: "%s can load it without being told to", args: []any{tool}}
@@ -422,6 +432,12 @@ var present = map[string]bool{"encoding": true, "bufferutil": true, "utf-8-valid
 func (a *analysis) asked(m *inventory.Manifest, by, name string) bool {
 	if present[name] || strings.HasPrefix(name, "@types/") {
 		return true
+	}
+	if wraps(by, name) { // one of several, and it is enough that one is in use
+		return !slices.ContainsFunc(m.Deps, func(d *inventory.Dependency) bool {
+			u := a.results[m].Uses[d.Name]
+			return d.Name != name && wraps(by, d.Name) && len(u.Code)+len(u.Types)+len(u.Tests)+len(u.Other) > 0
+		})
 	}
 	if slices.ContainsFunc(habits, func(h habit) bool { return h.names.MatchString(name) && slices.Contains(h.with, by) }) {
 		return false // it is known what asks for it, and that isn't there

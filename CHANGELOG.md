@@ -18,6 +18,8 @@ The first version.
 - For packages that no code imports, PackGO knows the tools that load them by
   themselves, such as database drivers, test runners, bundlers and generators, and
   looks for the setting that makes them do so. Without that setting it says so.
+- Follows settings that one package of a workspace hands to another, such as a shared
+  ESLint or PostCSS configuration, and counts what they load for the package that uses them.
 - Follows which files are in use through routes, globs, aliases, pages of
   frameworks and generated code, to find packages that only unused files need.
 - Quick from the first run on: PackGO reads the source code while the public databases

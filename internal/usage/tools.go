@@ -95,6 +95,7 @@ var configOf = []struct {
 	tool []string
 }{
 	{regexp.MustCompile(`(^|/)(\.eslintrc|eslint\.config\.|\.eslintignore)`), []string{"eslint"}},
+	{regexp.MustCompile(`(^|/)(\.oxlintrc|oxlint\.config\.)`), []string{"oxlint"}},
 	{regexp.MustCompile(`(^|/)(\.prettierrc|prettier\.config\.|\.prettierignore)`), []string{"prettier"}},
 	{regexp.MustCompile(`(^|/)(\.stylelintrc|stylelint\.config\.)`), []string{"stylelint"}},
 	{regexp.MustCompile(`(^|/)(\.babelrc|babel\.config\.)`), []string{"@babel/core", "babel-core"}},
@@ -388,6 +389,24 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 			}
 		}
 	}
+	// A package that is named after another one doesn't work without that. It
+	// calls it optional if there are several, like playwright-core.
+	for x := m; x != nil; x = x.Parent {
+		for _, d := range x.Deps {
+			if d.Package == nil || x == m && idle[d.Name] {
+				continue
+			}
+			var of []string
+			for _, n := range d.Package.OptionalPeers {
+				if wraps(d.Package.Name, n) && find(m, n, nil) != nil && !hasOwn(x, m, n) {
+					of = append(of, n)
+				}
+			}
+			if len(of) == 1 && needed[of[0]] == "" {
+				needed[of[0]] = d.Package.Name
+			}
+		}
+	}
 	for i, list := range []map[string]string{needed, possible} {
 		for name, by := range list {
 			if a.byName[by] == nil && !direct[by] && strings.HasPrefix(name, "@types/") {
@@ -400,6 +419,12 @@ func (a *analysis) peers(m *inventory.Manifest, idle map[string]bool) (needed, p
 		}
 	}
 	return needed, possible
+}
+
+// wraps reports whether by has its name from another package that it extends:
+// playwright-extra from playwright or playwright-core.
+func wraps(by, name string) bool {
+	return strings.HasPrefix(by, strings.TrimSuffix(name, "-core")+"-") && by != name
 }
 
 // hasOwn reports whether the packages that from lists find name without the
