@@ -86,6 +86,24 @@ func TestMissingAndAliases(t *testing.T) {
 	}
 }
 
+// Vite and Rollup take a list of { find, replacement } with patterns as well.
+// A web version of a phone app had 13 packages called missing because of it.
+func TestAliasesWrittenAsPatterns(t *testing.T) {
+	r := analyze(t, map[string]string{
+		"package.json": `{"name": "t", "devDependencies": {"vite": "8"}}`,
+		"vite.config.js": `export default { resolve: { alias: [
+			{ find: /^react-native$/, replacement: shim('rn.js') },
+			{ find: /^@expo\/vector-icons$/, replacement: shim('icons.js') },
+			{ find: /^(expo-blur|expo-camera)$/, replacement: shim('expo.js') },
+			{ find: 'plain', replacement: './src/plain' },
+		] } }`,
+		"src/index.js": "import 'react-native'; import '@expo/vector-icons'; import 'expo-blur'; import 'expo-camera'; import 'plain'; import 'expo-location'",
+	})
+	if len(r.Missing) != 1 || r.Missing[0].Name != "expo-location" {
+		t.Errorf("missing = %+v, want only expo-location", r.Missing)
+	}
+}
+
 // An Express server keeps production code in server.js and config/. Both
 // names once counted as settings of a tool, and the packages as test-only.
 func TestServerIsNotATool(t *testing.T) {

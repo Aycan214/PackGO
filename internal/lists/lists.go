@@ -4,6 +4,7 @@ package lists
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -95,8 +96,40 @@ var buildTools = strings.Fields(`
 `)
 
 // BuildTool reports whether a package only helps to build or test a program.
-func BuildTool(name string) bool {
-	for _, p := range buildTools {
+func BuildTool(name string) bool { return match(buildTools, name) }
+
+// workshop are the build tools and development servers that packages of the
+// running program bring along: "expo" is part of an app, "@expo/cli" is not.
+// It is much shorter than buildTools, because some of those also work inside
+// of programs: sanitize-html reads styles with postcss.
+var workshop = strings.Fields(`
+	@expo/cli @expo/metro @expo/metro-* @expo/config-plugins @expo/prebuild-config @expo/fingerprint @expo/package-manager @expo/dev-server @expo/devcert @expo/xcpretty @expo/image-utils @expo/spawn-async @expo/config @expo/env @expo/plist @expo/json-file @expo/osascript babel-preset-expo expo-modules-autolinking
+	metro metro-* react-devtools-core @react-native/dev-middleware @react-native/debugger-frontend @react-native/community-cli-plugin @react-native/codegen @react-native/gradle-plugin @react-native/metro-*
+	@react-native/babel-* @react-native-community/cli @react-native-community/cli-* react-scripts webpack-dev-server @angular/cli @vue/cli-service
+`)
+
+// Workshop reports whether a package is a tool of the developer even when a
+// package of the running program asks for it.
+func Workshop(name string) bool { return match(workshop, name) }
+
+// serverOnly are the packages that the version for browsers of a package
+// leaves out: its package.json replaces the files that load them ("browser",
+// "exports"). Each entry was read there.
+var serverOnly = map[string][]string{
+	"axios":               {"follow-redirects", "form-data", "https-proxy-agent", "proxy-from-env"},
+	"engine.io-client":    {"ws", "xmlhttprequest-ssl"},
+	"@firebase/firestore": {"@grpc/grpc-js", "@grpc/proto-loader"},
+	"@firebase/database":  {"faye-websocket"},
+	"sockjs-client":       {"faye-websocket", "eventsource"},
+	"cross-fetch":         {"node-fetch"},
+	"isomorphic-fetch":    {"node-fetch"},
+}
+
+// ServerOnly reports whether parent needs child only outside of browsers.
+func ServerOnly(parent, child string) bool { return slices.Contains(serverOnly[parent], child) }
+
+func match(list []string, name string) bool {
+	for _, p := range list {
 		if before, after, ok := strings.Cut(p, "*"); ok {
 			if strings.HasPrefix(name, before) && strings.HasSuffix(name, after) && len(name) > len(p)-1 {
 				return true

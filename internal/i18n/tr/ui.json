@@ -336,6 +336,8 @@
     "only imported in %s and other tests or settings": "yalnızca %s ile başka test ve ayar dosyalarında import ediliyor",
     "only new major versions fix them, and the packages in between don't accept those yet": "bunları yalnızca yeni ana sürümler düzeltiyor ve aradaki paketler onları henüz kabul etmiyor",
     "only tests use it": "yalnızca testler kullanıyor",
+    "only %s brings it along, and the project doesn't use that package": "yalnızca %s getiriyor ve proje o paketi kullanmıyor",
+    "not in your app: the version of %s for browsers and phones works without it": "uygulamanızda yok: %s paketinin tarayıcı ve telefon sürümü onsuz çalışıyor",
     "only tools that build the project bring it along, so it is not part of what you ship": "yalnızca projeyi derleyen araçlar getiriyor, yani yayımladığınız ürünün parçası değil",
     "only used during development": "yalnızca geliştirme sırasında kullanılıyor",
     "other packages bring them along": "bunları başka paketler getiriyor",

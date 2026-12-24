@@ -529,5 +529,18 @@ func (a *analysis) collectAliases(s *scanned) {
 		for _, l := range s.code.Strings {
 			add(l.Text)
 		}
+		// Vite and Rollup also take { find: /^react-native$/, replacement }.
+		if data, err := a.source(s.file); err == nil {
+			for _, m := range findPattern.FindAllSubmatch(data, -1) {
+				for _, one := range strings.Split(strings.Trim(plainPattern.Replace(string(m[1])), "()"), "|") {
+					add(strings.Trim(one, "()"))
+				}
+			}
+		}
 	}
 }
+
+var (
+	findPattern  = regexp.MustCompile(`\bfind\s*:\s*/((?:\\.|\[[^\]\n]*\]|[^/\\\n\[])+)/`)
+	plainPattern = strings.NewReplacer(`\/`, "/", `\.`, ".", `\-`, "-", `(?:`, "(", "^", "", "$", "")
+)

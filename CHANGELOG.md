@@ -13,6 +13,10 @@ The first version.
 - What `package.json` asks for and the lock file doesn't have is checked as well, in
   the versions that an install would bring today. If those can't be worked out, the
   checks say so instead of looking complete.
+- A known vulnerability weighs less when the vulnerable package never runs in the
+  product: nothing uses the package that brings it, it only works on the developer's
+  machine (Metro, the Expo tools, webpack-dev-server), or it is the server half of a
+  package that a browser app uses. The report says why.
 - Unused packages with the reason, also those that only unused files or other
   unused packages need. When something could still load one, it says so.
 - For packages that no code imports, PackGO knows the tools that load them by

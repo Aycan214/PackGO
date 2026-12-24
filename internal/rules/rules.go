@@ -55,7 +55,8 @@ type Input struct {
 
 type run struct {
 	*Input
-	out []scanner.Finding
+	out  []scanner.Finding
+	ship *shipment
 }
 
 // Run applies every rule.
